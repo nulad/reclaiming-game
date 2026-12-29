@@ -14,10 +14,10 @@
   // How big each sprite is drawn, in tiles. Everything else fills one tile.
   const SIZE = { hold: 1.15, keep: 1.15, grove: 1.15, athenaeum: 1.15, golem: 1.2, paladin: 1.15, colossus: 1.25, treant: 1.2, imp: 0.75, horror: 1.1, prince: 1.6, tree1: 0.6, tree2: 0.9, tree3: 1.1 };
   const POWER = {
-    dwarves: { name: 'Geomancy', text: 'Lift corrupted soil from tiles within 3 of a Geomancer Lodge and pack it onto your dump. Each lodge lifts 4 corruption a turn. A dump holds 40, and once it is full you must mark a new one. Every dump erupts on a countdown, sooner as it fills. Each eruption releases demons sized by the pile, and every demon carries its corruption out of the dump, so each eruption leaves the dump weaker until it is spent. A full dump that runs empty disappears and leaves clean land. It also spills corruption back out and blasts every building touching it. Each Deep Mine next to it digs 5 corruption out of it a turn and pays crystals, if it survives. A Rune Golem beside a dump takes the whole blast for everyone there, but its stone never heals. Without one, the blast hits your troops beside the dump too. An Ironguard who survives a dump of strength 2 or more is healed by his runes and becomes a Runeguard, whom no blast can hurt.' },
+    dwarves: { name: 'Geomancy · Deep Delve', text: 'Each Lodge lifts 4 corruption per turn within 3 tiles. At 40, the dump closes and you must mark another. Deep Mines dig 5 each, earning more crystals from fuller piles. Any corruption left can release a demon nearby, even far from your settlement. Each escape drains the pile. Demons from dumps leave no crystal shards. The highest pile since the last eruption determines the next wave and blast, even if you mine it empty. After the blast, pressure resets to what remains. A spent closed dump becomes clean land. A Rune Golem beside the dump absorbs the blast for nearby troops and buildings but never heals. An Ironguard surviving a blast of strength 2 or more becomes a blastproof Runeguard.' },
     humans: { name: 'Rituals and holy ground', text: 'Priests from a Chapel hold a 3-turn ritual that cleans a 3×3 patch. It wakes demons nearby, and fails if they break the priests. Success leaves crystals and holy ground: your troops there deal 2 more damage, demons lose 1 health a turn, and corruption can\'t creep back. Holy ground fades over 6 turns without a linked Chapel within 3 tiles. A Chapel is linked within 4 tiles of your Keep or of another linked Chapel. Guard them: the Scar\'s defenders march on Chapels first, and a fallen Chapel is desecrated. Its holy ground turns corrupted and 2 Horrors climb out. One Paladin at a time can swear his oath at a linked Chapel. He is mighty on holy ground and ordinary off it, and loses that strength if his Chapel falls. A Spearman who slays a demon from holy ground becomes a Templar.' },
-    elves: { name: 'The waking forest', text: 'Plant saplings by water or a grown tree. They drink corruption from turn 4 and become elders at turn 9, which drink further and seed new saplings. Wardens can\'t hurt Horrors, so wake an elder near a Waking Circle by feeding it 20 crystals, the harvest of your forest: it walks as a Treant and is lost to the forest for good. Horrors set trees and Treants on fire. Fire spreads between touching trees, but never to trees by water. A burning Treant needs a Moonwell within 3 tiles, or water beside it. You always see rivers, lakes and their banks. A Warden who spends 5 turns within 3 tiles of a Moonwell becomes a Moonwarden, who shoots 3 tiles.' },
-    undead: { name: 'The carried corruption', text: `You can build on corrupted land, but that stirs it: demons rise ${R.SKELETON.stir} times as often within 3 tiles of your buildings. An Ossuary raises a Skeleton from a corrupted tile, and the Skeleton takes all of that corruption with it, leaving clean land where no demon can rise. The more it carries, the stronger it is. Each Ossuary commands ${R.SKELETON.command} Skeletons, so to clean more, lay one to rest near a Scriptorium and its corruption becomes crystals. If a Skeleton falls, everything it carried spills back onto the land. Four Skeletons near an Ossuary can fuse for good into one Bone Colossus, which carries all their corruption, draws every demon beside it, and frees their place under your command. A Skeleton that slays a demon on corrupted land draws 1 corruption out of its tile. At ${R.SKELETON.knightAt} it becomes a Bone Knight, and every blow against it does ${R.SKELETON.armour} less damage.` },
+    elves: { name: 'The waking forest', text: 'Plant saplings by water or a grown tree. Trees start drinking corruption at age 4 and become elders at age 9. Elders seed new saplings and reach 2 tiles. When the last siege defender falls, the Great Bloom lets elder roots reach 3 tiles to cleanse the Scar. Wardens can\'t hurt Horrors, so wake an elder near a Waking Circle by feeding it 20 crystals, the harvest of your forest: it walks as a Treant and is lost to the forest for good. Horrors set trees and Treants on fire. Fire spreads between touching trees, but never to trees by water. A burning Treant needs a Moonwell within 3 tiles, or water beside it. You always see rivers, lakes and their banks. A Warden who spends 5 turns within 3 tiles of a Moonwell becomes a Moonwarden, who shoots 3 tiles.' },
+    undead: { name: 'The carried corruption', text: `You can build on corrupted land, but that stirs it: demons rise ${R.SKELETON.stir} times as often within 3 tiles of your buildings. Each Ossuary can raise up to ${R.BUILDINGS.ossuary.raises} Skeletons per turn for free. Each Skeleton takes all the corruption from its tile, leaving clean land where no demon can rise. The more it carries, the stronger it is. Each Ossuary commands ${R.SKELETON.command} Skeletons, so to clean more, lay one to rest near a Scriptorium and its corruption becomes crystals. If a Skeleton falls, everything it carried spills back onto the land. Four Skeletons near an Ossuary can fuse for good into one Bone Colossus, which carries all their corruption, draws every demon beside it, and frees their place under your command. A Skeleton that slays a demon on corrupted land draws 1 corruption out of its tile. At ${R.SKELETON.knightAt} it becomes a Bone Knight, and every blow against it does ${R.SKELETON.armour} less damage.` },
   };
 
   let G = null;                 // rules state
@@ -190,8 +190,10 @@
         kind: ui.mode, board: structuredClone(G), what: { x, y, before },
       };
       modeAct(ui.mode, x, y);
-      if (ui.mode === 'lift') toast(`Lifted ${before - R.tile(G, x, y).c} corruption onto the dump. ${R.liftsLeft(G)} left this turn.`);
-      else if (ui.mode === 'dump') toast('Dump chosen. Now lift soil onto it.');
+      if (ui.mode === 'lift') {
+        const d = G.dumps.at(-1);
+        toast(`Dump ${d.pile}/${R.DUMP_CAP} · Peak ${d.peak} · ${waveText(R.dumpStrength(d))} in ${d.erupt} turn${d.erupt === 1 ? '' : 's'}.`);
+      } else if (ui.mode === 'dump') toast('Dump chosen. Now lift soil onto it.');
       else if (ui.mode === 'ritual') toast('Ritual started. Guard the priests for 3 turns.');
       else if (ui.mode === 'plant') toast('Sapling planted.');
       else if (ui.mode === 'wake') toast('The tree woke as a Treant. It can move next turn.');
@@ -325,7 +327,10 @@
     if (p.land.length) good.push(`claims ${many(p.land.length, 'new tile')}`);
     if (p.wakesScar) bad.unshift('Wakes the Scar and starts the siege');
     if (p.blast) bad.push('Every eruption of the dump beside it hits it');
-    if (p.stirred.length) bad.push(`Demons can rise from ${many(p.stirred.length, 'more tile')}`);
+    if (p.stirred.length) {
+      const kinds = new Set(p.stirred.map(([, , kind]) => R.DEMONS[kind].name + 's'));
+      bad.push(`Higher risk of ${[...kinds].join(' and ')} on ${many(p.stirred.length, 'tile')}`);
+    }
     p.warn = p.wakesScar || (type === 'chapel' && !p.link);
     p.html = `${good.join(', ')}.${bad.map(b => ` <span class="risk">${b}.</span>`).join('')}`;
     return p;
@@ -393,13 +398,17 @@
     $('lensKey').hidden = !ui.lens;
     if (ui.lens) $('lensRise').textContent = `${Math.round(100 * (1 - ui.danger.rise.reduce((p, r) => p * (1 - r[3]), 1)))}%`;
   }
+  function riseIcon(type, x, y) {
+    const [, , w, h] = window.ART.at[type], k = T * 0.5 / Math.max(w, h), sw = w * k, sh = h * k;
+    ctx.drawImage(sprite(type, Math.round(sw * dpr), Math.round(sh * dpr)), x * T - sw / 2, y * T - sh / 2, sw, sh);
+  }
   function drawLens() {
     ctx.fillStyle = 'rgba(12, 10, 20, 0.5)'; ctx.fillRect(0, 0, T * R.W, T * R.H); // the land steps back
     const { now, next, rise } = ui.danger;
     for (const [x, y, type] of rise) {
       ctx.fillStyle = `rgba(206, 84, 255, ${{ imp: 0.18, fiend: 0.32, horror: 0.46 }[type]})`; ctx.fillRect(x * T, y * T, T, T);
-      const [, , w, h] = window.ART.at[type], k = T * 0.5 / Math.max(w, h), sw = w * k, sh = h * k;
-      ctx.globalAlpha = 0.75; ctx.drawImage(sprite(type, Math.round(sw * dpr), Math.round(sh * dpr)), (x + 0.5) * T - sw / 2, (y + 0.5) * T - sh / 2, sw, sh); ctx.globalAlpha = 1;
+      if (R.isDump(G, x, y)) continue; // draw above the dump, beside its countdown
+      ctx.globalAlpha = 0.75; riseIcon(type, x + 0.5, y + 0.5); ctx.globalAlpha = 1;
     }
     for (let i = 0; i < now.length; i++) {
       const x = i % R.W, y = Math.floor(i / R.W);
@@ -419,7 +428,7 @@
     const i = R.idx(x, y), { now, next, rise } = ui.danger, r = rise.find(r => r[0] === x && r[1] === y), out = [];
     if (now[i]) out.push(`Up to ${now[i]} damage here when this turn ends.`);
     else if (next[i]) out.push(`Safe as this turn ends, but up to ${next[i]} damage here a turn later if demons step closer.`);
-    if (r) out.push(`${{ imp: 'An Imp', fiend: 'A Fiend', horror: 'A Horror' }[r[2]]} can rise here, a ${(r[3] * 100).toFixed(1)}% chance each turn.`);
+    if (r) out.push(`${{ imp: 'An Imp', fiend: 'A Fiend', horror: 'A Horror' }[r[2]]} can ${R.isDump(G, x, y) ? 'escape nearby' : 'rise here'}, a ${(r[3] * 100).toFixed(2)}% chance this turn.`);
     return `<p><b class="risk">Danger:</b> ${out.join(' ') || 'none that you can see.'}</p>`;
   }
 
@@ -441,7 +450,10 @@
     const cap = R.capital(G);
     if (cap) attacked(cap, R.BUILDINGS[cap.type].name);
     if (G.siege.state === 'active' && G.siege.wave < R.WAVES.length && G.siege.next === 1) add('bad', 'scar', `Wave ${G.siege.wave + 1} rises next turn`, { x: R.CENTER, y: R.CENTER }, siegeLine());
-    for (const d of G.dumps) if (d.pile > 0 && d.erupt === 1) add('bad', 'erupting', 'Dump erupts next turn', d, `The dump at ${d.x + 1},${d.y + 1} erupts when the turn ends. Its blast hits everything beside it.`);
+    for (const d of G.dumps) if (d.peak && d.erupt === 1) {
+      const tier = R.dumpStrength(d);
+      add('bad', 'erupting', 'Dump erupts next turn', d, `Dump at ${d.x + 1},${d.y + 1}: ${waveText(tier)} and ${R.DELVE[tier].damage} blast damage when the turn ends.`);
+    }
     G.rituals.forEach(r => attacked(r, 'ritual'));
     G.buildings.forEach(b => { if (b !== cap) attacked(b, R.BUILDINGS[b.type].name); });
     G.trees.forEach(t => attacked(t, 'trees'));
@@ -668,6 +680,21 @@
     b.onclick = () => { $('info').close(); onClick(); };
     return b;
   }
+  function waveText(tier) {
+    const wave = R.DELVE[tier].wave;
+    return [...new Set(wave)].map(type => {
+      const n = wave.filter(t => t === type).length;
+      return `${n} ${R.DEMONS[type].name}${n === 1 ? '' : 's'}`;
+    }).join(' + ');
+  }
+  function dumpDetails(d) {
+    const tier = R.dumpStrength(d), next = R.DELVE[tier + 1];
+    const yieldNow = R.DELVE[R.delveTier(d.pile)].crystals;
+    let text = `<b>${d.full ? 'Closed dump' : 'Open dump'} · ${d.x + 1},${d.y + 1}</b><br>${d.pile}/${R.DUMP_CAP} corruption · Peak ${d.peak} · ${yieldNow} crystal${yieldNow === 1 ? '' : 's'} per dig`;
+    if (tier) text += `<br><b style="color:var(--bad)">${d.erupt === 1 ? 'Next turn' : `In ${d.erupt} turns`}: ${waveText(tier)}</b> · ${R.DELVE[tier].damage} blast damage`;
+    if (!d.full && next) text += `<br>At ${next.min}: ${next.crystals} crystal${next.crystals === 1 ? '' : 's'} · ${waveText(tier + 1)}`;
+    return `<p>${text}</p>`;
+  }
   function renderPower() {
     const box = $('power'), f = G.faction, p = POWER[f];
     box.innerHTML = '';
@@ -680,7 +707,7 @@
       const left = R.liftsLeft(G);
       const why = !hasLodge ? 'Build a Geomancer Lodge first' : !G.dumps.length ? 'Choose the dump first' : !open ? 'Your dump is full. Mark a new one' : left ? `${left} corruption left to lift this turn` : 'No lifts left this turn';
       acts.appendChild(button('Lift soil', why, () => setMode('lift'), { on: ui.mode === 'lift', disabled: !hasLodge || !open || !left }));
-      G.dumps.forEach(d => box.insertAdjacentHTML('beforeend', `<p>${d === open ? `Dump at ${d.x + 1},${d.y + 1} holds <b>${d.pile}</b> of ${R.DUMP_CAP}` : `Full dump at ${d.x + 1},${d.y + 1} has <b>${d.pile}</b> left`}, strength ${R.dumpStrength(d)} of 5. ${d.pile ? `<b style="color:var(--bad)">Erupts ${d.erupt === 1 ? 'next turn' : `in ${d.erupt} turns`}.</b>` : ''}</p>`));
+      G.dumps.forEach(d => box.insertAdjacentHTML('beforeend', dumpDetails(d)));
     } else if (f === 'humans') {
       const chapels = G.buildings.filter(b => b.type === 'chapel');
       const free = chapels.filter(c => !G.rituals.some(r => r.chapelId === c.id)).length;
@@ -692,9 +719,9 @@
       if (holy) box.insertAdjacentHTML('beforeend', `<p><b>${holy}</b> tile${holy === 1 ? '' : 's'} of holy ground${fading ? `, <b style="color:var(--bad)">${fading} fading</b>` : ''}.</p>`);
       if (cut) box.insertAdjacentHTML('beforeend', `<p><b style="color:var(--bad)">${cut} Chapel${cut === 1 ? ' is' : 's are'} cut off from your Keep.</b></p>`);
     } else if (f === 'undead') {
-      const sk = G.units.filter(u => u.type === 'skeleton'), limit = R.commandLimit(G), short = R.shortOf(G, R.SKELETON.cost);
+      const sk = G.units.filter(u => u.type === 'skeleton'), limit = R.commandLimit(G);
       const canRaise = anyTarget('raise'), canRest = anyTarget('rest');
-      const whyRaise = !limit ? 'Build an Ossuary first' : canRaise ? `${R.raisesLeft(G)} left this turn · costs ${R.costText(G, R.SKELETON.cost)}` : sk.length >= limit ? 'Command limit reached. Lay one to rest or build another Ossuary' : !R.raisesLeft(G) ? 'No raising left this turn' : short || 'No free corrupted tile in reach of an Ossuary';
+      const whyRaise = !limit ? 'Build an Ossuary first' : canRaise ? `Free · ${Math.min(R.raisesLeft(G), limit - sk.length)} left this turn` : sk.length >= limit ? 'Command limit reached. Lay one to rest or build another Ossuary' : !R.raisesLeft(G) ? 'No raises left this turn' : 'No free corrupted tile in reach of an Ossuary';
       acts.appendChild(button('Raise a Skeleton', whyRaise, () => setMode('raise'), { on: ui.mode === 'raise', disabled: !canRaise }));
       const whyRest = !G.buildings.some(b => b.type === 'scriptorium') ? 'Build a Scriptorium first' : canRest ? 'Turns the corruption it carries into crystals' : !R.restsLeft(G) ? 'No rest left this turn' : `No Skeleton within ${R.SKELETON.rest} tiles of a Scriptorium`;
       acts.appendChild(button('Lay a Skeleton to rest', whyRest, () => setMode('rest'), { on: ui.mode === 'rest', disabled: !canRest }));
@@ -748,12 +775,18 @@
       html += `<div class="attributes"><span><b>${e.hp}/${max}</b>Health</span>`;
       if (unit || enemy) html += `<span><b>${unit ? R.attackOf(G, e) : R.DEMONS[e.type].atk}</b>Damage</span>`;
       if (unit) html += `<span><b>${R.UNITS[e.type].range}</b>Range</span>`;
-      if (enemy) html += `<span><b>${R.DEMONS[e.type].shards}</b>Shards</span>`;
+      if (enemy) html += `<span><b>${R.shardDrop(e)}</b>Shards</span>`;
       if (building && R.BUILDINGS[e.type].reserve) html += `<span><b>${e.left}</b>${cap(Object.keys(R.BUILDINGS[e.type].prod)[0])} left</span>`;
       html += '</div>';
     }
     if (!inSight) html += '<p>Out of sight. This is how the land looked when you last saw it.</p>';
-    if (t.t !== 'water') html += `<p>${R.isDump(G, x, y) ? (d => `${d.full ? 'A full dump' : 'The open dump'}: ${d.pile}${d.full ? '' : ` of ${R.DUMP_CAP}`} corruption packed here, strength ${R.dumpStrength(d)}. ${d.pile ? `Erupts ${d.erupt === 1 ? 'next turn' : `in ${d.erupt} turns`}, then every ${R.eruptEvery(d)} turns.` : ''}${d.full ? ' Each demon it releases drains it, and it disappears once empty.' : ''}`)(R.dumpAt(G, x, y)) : t.c ? `${corruptionWord(t.c)} corruption, strength ${t.c} of 5. It can spawn ${t.c >= 5 ? 'Horrors' : t.c >= 3 ? 'Fiends' : 'Imps'}.` : 'Clean land.'}</p>`;
+    const dump = R.dumpAt(G, x, y);
+    if (dump) html += dumpDetails(dump);
+    else if (t.t !== 'water') html += `<p>${t.c ? `${corruptionWord(t.c)} corruption, strength ${t.c} of 5.` : 'Clean land.'}</p>`;
+    if (t.c && inSight && !ui.lens) {
+      const risk = R.riseRisk(G, x, y);
+      if (risk) html += `<p>${R.DEMONS[risk.type].name}s can ${dump ? 'escape nearby after mining' : 'rise here'}. Chance this turn: ${(risk.chance * 100).toFixed(2)}%.</p>`;
+    }
     if (t.h > 0) html += `<p><b style="color:var(--gold)">Holy ground.</b> Troops here deal ${R.HOLY.atk} more damage, a sworn Paladin ${R.UNITS.paladin.holyAtk}, and demons lose ${R.HOLY.burn} health a turn. ${t.h < R.HOLY.turns ? `It fades in ${t.h} turn${t.h === 1 ? '' : 's'} unless a linked Chapel stands within ${R.HOLY.keep} tiles.` : ''}</p>`;
     if (ui.lens && t.t !== 'water') html += lensLine(x, y);
     if (R.isScar(x, y)) html += `<p>Part of the Scar, where the Demon Lord fell. ${siegeLine()}</p>`;
@@ -776,9 +809,11 @@
         if (d.move) html += `<p>Walks ${d.move} tile a turn.</p>`;
         if (rank) html += `<span class="cap">${R.RANKS[e.type] || (e.type === 'skeleton' && !R.isKnight(e)) ? 'Promotion' : 'Trait'}</span><p>${rank}</p>`;
       } else if (enemy) {
+        if (e.fromDump) html += '<p>This demon came from a dump. It leaves no crystal shards.</p>';
         if (R.pressBonus(e)) html += `<p><b class="kill">The next troop you order onto it this turn deals ${R.pressBonus(e)} more damage.</b></p>`;
       } else if (G.trees.includes(e)) {
         html += `<p>${e.fire ? `<b style="color:var(--bad)">On fire.</b> It loses ${R.FIRE.damage} health a turn until it dies, and may set trees touching it alight.` : e.stage === 1 ? `Starts drinking in ${R.TREE.grow[1] - e.age} turn${R.TREE.grow[1] - e.age === 1 ? '' : 's'}.` : e.stage === 2 ? 'Drinks 1 corruption a turn from the tiles next to it.' : 'Drinks 2 corruption a turn from up to 2 tiles away, and seeds a sapling toward the corruption every 4 turns.'}</p>`;
+        if (e.stage === 3 && !e.fire && G.siege.state === 'broken') html += '<p><b>The Great Bloom:</b> Roots reach 3 tiles when drinking from the Scar.</p>';
       } else if (G.rituals.includes(e)) {
         html += `<p>Protect the priests for ${e.left} more turn${e.left === 1 ? '' : 's'}.</p>`;
       }
@@ -833,7 +868,7 @@
   function siegeLine() {
     const g = G.siege, left = R.siegeLeft(G);
     if (g.state === 'dormant') return 'It is guarded. Place a building, tree or ritual within 2 tiles of it and its defenders rise in 3 waves, the last led by the Demon Prince. It can\'t be cleansed until they all fall.';
-    if (g.state === 'broken') return 'Its defenders have fallen. Cleanse all nine tiles to win.';
+    if (g.state === 'broken') return G.faction === 'elves' ? 'The Great Bloom: elder roots can reach the Scar from 3 tiles away. Cleanse all nine tiles to win.' : 'Its defenders have fallen. Cleanse all nine tiles to win.';
     if (g.wave < R.WAVES.length) return `The siege is on: wave ${g.wave + 1} of ${R.WAVES.length} rises ${g.next === 1 ? 'next turn' : `in ${g.next} turns`}. ${left} defender${left === 1 ? '' : 's'} on the field.`;
     return `The siege is on: every wave has risen. Slay the last ${left} defender${left === 1 ? '' : 's'} to open the Scar.`;
   }
@@ -850,6 +885,7 @@
       $(`${id}In`).textContent = `+${gain[k]}`;
       $(`${id}In`).className = `gain${dry ? ' dry' : gain[k] ? '' : ' none'}`;
       $(id).parentElement.title = `+${gain[k]} when you end the turn${k === 'c' ? ', plus shards from slain demons' : ''}${dry ? '. A building that brings this in is about to run out' : ''}`;
+      if (k === 'c' && G.faction === 'dwarves') $(id).parentElement.title += '. Dump demons leave no shards.';
       if (!$(id).parentElement.hidden) $('income').insertAdjacentHTML('beforeend', `<p><b>${k === 'c' ? 'Crystals' : cap(k)} · ${G.res[k]}</b><br>${$(id).parentElement.title}</p>`);
     }
     $('sScar').textContent = R.scarRemaining(G);
@@ -1264,15 +1300,19 @@
     // the dump
     for (const d of G.dumps) {
       const cx = d.x * T + T / 2, cy = d.y * T + T / 2;
-      const soon = d.pile > 0 && d.erupt === 1;
+      const soon = d.peak && d.erupt === 1;
       posed('dump', () => alive(soon ? 'erupting' : 'dump', d.x + d.y, d.x, d.y), d);
       if (soon || d.full) { // red when it is about to erupt, dashed once it takes no more
         ctx.save(); if (!soon) ctx.setLineDash([4, 3]);
         ctx.strokeStyle = soon ? '#ff4a5e' : '#d9b3e8'; ctx.lineWidth = 2; ctx.strokeRect(d.x * T + 1.5, d.y * T + 1.5, T - 3, T - 3); ctx.restore();
       }
       letter(String(d.pile), cx, cy + T * 0.18, Math.round(T * 0.4), d.full ? '#d9b3e8' : '#ffe6ff', '#2a0c38');
-      if (d.pile > 0) {
+      if (d.peak) {
         countdown(d.x, d.y, d.erupt, soon ? '#ff4a5e' : '#e6c36a');
+      }
+      if (lens) {
+        const risk = ui.danger.rise.find(([x, y]) => x === d.x && y === d.y);
+        if (risk) riseIcon(risk[2], d.x + 0.25, d.y + 0.25);
       }
     }
     if (!play) drawSpots();
@@ -2465,6 +2505,30 @@
           play.fx.push(() => glow(cx + dx, cy + dy, 1.4, '#ea7bff', pulse * 0.8));
         });
       });
+    },
+    bloom() {
+      const c = R.CENTER, green = '#87ffb4';
+      for (const t of play.view.trees) {
+        if (t.stage !== 3 || t.fire || R.dist(t.x, t.y, c, c) > 4) continue;
+        const dx = c - t.x - Math.sign(c - t.x), dy = c - t.y - Math.sign(c - t.y);
+        cue(0, 1050, k => play.fx.push(() => {
+          const progress = Math.min(1, k * 1.5);
+          ctx.save(); ctx.globalAlpha = Math.min(1, (1 - k) * 3);
+          for (let i = 0; i <= progress * 36; i++) {
+            const q = i / 36, bend = Math.sin(4 * Math.PI * q) * 0.06;
+            const x = t.x + 0.5 + dx * q - dy * bend, y = t.y + 0.5 + dy * q + dx * bend;
+            dot(x, y, 0.15, '#207a54'); dot(x, y - 0.04, 0.08, '#dbff93');
+            if (i % 6 === 0) dot(x + 0.09, y - 0.13, 0.12, green);
+            if (i === Math.floor(progress * 36)) glow(x, y, 0.7, green, ctx.globalAlpha);
+          }
+          ctx.restore();
+        }));
+      }
+      cue(520, 800, k => play.fx.push(() => {
+        ring(c + 0.5, c + 0.5, 0.25 + 2 * k, green, k);
+        glow(c + 0.5, c + 0.5, 2.4, green, Math.sin(Math.PI * k) * 0.8);
+      }));
+      burst(760, c, c, '#fff7a1', 16);
     },
     roots(drinks) {
       for (const { id, x, y, stage } of drinks) {

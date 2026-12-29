@@ -45,7 +45,7 @@
 
     hold: { name: 'Mountain Hold', hp: 30, prod: { stone: 2, wood: 1, food: 1 }, capital: true, attack: { atk: 2, range: 2 }, desc: 'Your capital. +2 stone, +1 wood and +1 food a turn. Shoots a demon within 2 tiles. If it falls, you lose.' },
     lodge: { name: 'Geomancer Lodge', hp: 12, cost: { c: 6, stone: 4, wood: 2 }, lifts: 4, recruits: ['golem'], desc: 'Lifts up to 4 corruption a turn from tiles within 3, onto your open dump. Carves the Rune Golem.' },
-    mine: { name: 'Deep Mine', hp: 12, cost: { c: 4, stone: 2, wood: 4 }, req: 'dump', desc: 'Crystals each turn equal to the strength of the dump it touches, and digs 5 corruption out of it. Must touch a dump, so every eruption hits it.' },
+    mine: { name: 'Deep Mine', hp: 12, cost: { c: 4, stone: 2, wood: 4 }, req: 'dump', desc: 'Digs 5 corruption per turn from the fullest adjacent dump for 1–10 crystals. Mining reduces random spawns but cannot weaken the next eruption.' },
     barracks_d: { name: 'Barracks', hp: 14, cost: { c: 5, stone: 3, wood: 2 }, recruits: ['ironguard', 'thunderer'], desc: 'Trains Ironguard and Thunderers.' },
 
     keep: { name: 'Keep', hp: 30, prod: { stone: 1, wood: 1, food: 2 }, capital: true, attack: { atk: 2, range: 2 }, desc: 'Your capital. +2 food, +1 stone and +1 wood a turn. Shoots a demon within 2 tiles. If it falls, you lose.' },
@@ -59,14 +59,14 @@
     moonwell: { name: 'Moonwell', hp: 12, cost: { c: 5, stone: 3, wood: 2 }, req: 'roots', heals: 3, reach: 3, desc: 'Heals every Treant within 3 tiles by 3 health a turn, even in a fight, and puts out burning ones. Two wells don\'t add up. Must touch water or a grown tree.' },
 
     athenaeum: { name: 'Athenaeum', hp: 30, prod: { stone: 2, wood: 2 }, capital: true, attack: { atk: 2, range: 2 }, desc: 'Your capital. +2 stone and +2 wood a turn. Shoots a demon within 2 tiles. If it falls, you lose.' },
-    ossuary: { name: 'Ossuary', hp: 12, cost: { c: 8, stone: 4, wood: 2 }, raises: 1, desc: 'Raises one skeleton a turn from a corrupted tile within 3. The skeleton takes all of the tile\'s corruption with it. Each Ossuary commands 2 skeletons.' },
+    ossuary: { name: 'Ossuary', hp: 12, cost: { c: 8, stone: 4, wood: 2 }, raises: 2, desc: 'Raises up to 2 Skeletons per turn for free from corrupted tiles within 3 tiles. Each takes all the corruption from its tile. Each Ossuary commands 3 Skeletons.' },
     scriptorium: { name: 'Scriptorium', hp: 12, cost: { c: 4, stone: 2, wood: 4 }, rests: 1, recruits: ['lich'], desc: 'Lays one skeleton a turn to rest, within 2 tiles, and turns the corruption it carries into crystals. Trains Liches.' },
     spire: { name: 'Bone Spire', hp: 15, cost: { c: 4, stone: 3, wood: 1 }, attack: { atk: 2, range: 2 }, desc: 'Shoots a demon within 2 tiles every turn.' },
   };
 
   const UNITS = {
     skeleton: { name: 'Skeleton', hp: 5, atk: 2, range: 1 }, // raised, never trained; see SKELETON
-    lich: { name: 'Lich', hp: 6, atk: 3, range: 2, cost: { c: 3, wood: 1 } },
+    lich: { name: 'Lich', hp: 6, atk: 4, range: 2, cost: { c: 3, wood: 1 } },
     ironguard: { name: 'Ironguard', hp: 14, atk: 3, range: 1, cost: { c: 1, food: 4 } },
     thunderer: { name: 'Thunderer', hp: 7, atk: 3, range: 2, cost: { c: 2, food: 2, wood: 1 } },
     spearman: { name: 'Spearman', hp: 12, atk: 2, range: 1, cost: { c: 1, food: 4 } },
@@ -120,7 +120,7 @@
   // Laid to rest, that corruption becomes crystals. If it falls, all of it spills back onto the land.
   // Each Ossuary commands `command` skeletons, so a full army must lay some to rest before it can clean more.
   // Building on corruption stirs it: tiles within 3 of an undead building spawn demons `stir` times as often.
-  const SKELETON = { reach: 3, rest: 2, hpEach: 2, strongAt: 3, cost: { wood: 1 }, startCarry: 2, command: 2, stir: 3, knightAt: 5, armour: 2 };
+  const SKELETON = { reach: 3, rest: 2, hpEach: 2, strongAt: 3, startCarry: 2, command: 3, stir: 3, knightAt: 5, armour: 2 };
   const maxHp = u => UNITS[u.type].hp + (u.carry || 0) * SKELETON.hpEach;
   // Damage where the unit stands. A Paladin's holy bonus is his own, and he loses it with his Chapel.
   function attackOf(s, u) {
@@ -402,14 +402,34 @@
   function openDump(s) { const d = s.dumps[s.dumps.length - 1]; return d && !d.full ? d : null; }
   // The fuller a dump, the sooner it erupts again.
   function eruptEvery(d) { return Math.max(3, 7 - dumpStrength(d)); }
-  function dumpStrength(d) { return d && d.pile > 0 ? Math.min(5, Math.ceil(d.pile / 12)) : 0; }
+  const DELVE = [
+    { min: 0, crystals: 0, damage: 0, wave: [] },
+    { min: 1, crystals: 1, damage: 6, wave: ['imp'] },
+    { min: 11, crystals: 2, damage: 7, wave: ['imp', 'imp'] },
+    { min: 21, crystals: 4, damage: 8, wave: ['fiend', 'fiend'] },
+    { min: 31, crystals: 7, damage: 8, wave: ['horror', 'horror', 'fiend', 'fiend'] },
+    { min: 40, crystals: 10, damage: 10, wave: ['horror', 'horror', 'horror', 'horror', 'fiend', 'fiend'] },
+  ];
+  function delveTier(pile) { return DELVE.findLastIndex(t => pile >= t.min); }
+  function dumpStrength(d) { return d ? delveTier(d.peak) : 0; }
+  // Mines work in build order. Forecast on copies so the lens sees the same post-mining pile.
+  function mineDumps(s, dumps) {
+    let crystals = 0;
+    for (const m of s.buildings.filter(b => b.type === 'mine')) {
+      const d = dumps.filter(d => d.pile > 0 && dist(m.x, m.y, d.x, d.y) <= 1).sort((a, b) => b.pile - a.pile)[0];
+      if (!d) continue;
+      crystals += DELVE[delveTier(d.pile)].crystals;
+      d.pile = Math.max(0, d.pile - MINE_DIG);
+    }
+    return crystals;
+  }
   // A full dump that runs empty is gone, and its tile is clean land again.
   function clearSpent(s) {
-    for (const d of s.dumps.filter(d => d.full && d.pile <= 0)) {
+    for (const d of s.dumps.filter(d => d.full && !d.peak)) {
       tile(s, d.x, d.y).c = 0;
       say(s, `The dump at ${d.x + 1},${d.y + 1} is spent. Its tile is clean land again.`, 'good');
     }
-    s.dumps = s.dumps.filter(d => !(d.full && d.pile <= 0));
+    s.dumps = s.dumps.filter(d => !(d.full && !d.peak));
   }
 
   function territory(s) {
@@ -481,7 +501,8 @@
     for (let ty = y - 4; ty <= y + 4; ty++) for (let tx = x - 4; tx <= x + 4; tx++) {
       if (!inMap(tx, ty)) continue;
       if (problem && dist(x, y, tx, ty) <= reach && !problem(alone, tx, ty)) works.push([tx, ty]);
-      if (dist(x, y, tx, ty) <= 3 && (tx !== x || ty !== y) && tile(s, tx, ty).c && !isDump(s, tx, ty) && dist(tx, ty, CENTER, CENTER) > 3 && !anchors.some(a => dist(a.x, a.y, tx, ty) <= 3)) stirred.push([tx, ty]);
+      const risk = riseRisk(after, tx, ty, [b]);
+      if (risk && risk.chance > (riseRisk(s, tx, ty, anchors)?.chance || 0)) stirred.push([tx, ty, risk.type]);
     }
     const out = { reach, works, stirred, land: [...territory(after)].filter(i => !before.has(i)).map(i => [i % W, Math.floor(i / W)]),
       wakesScar: s.siege.state === 'dormant' && dist(x, y, CENTER, CENTER) <= 3, blast: s.dumps.some(d => dist(x, y, d.x, d.y) <= 1) };
@@ -570,16 +591,20 @@
   // Each ordered blow on a demon opens it up, so the next one ordered this turn lands harder. Strikes left to the turn's end get nothing from it.
   function pressBonus(d) { return Math.min(PRESS.max, (d.pressed || 0) * PRESS.each); }
   function strikeDamage(s, u, d) { return attackOf(s, u) + pressBonus(d); }
+  function shardDrop(d) { return d.fromDump ? 0 : DEMONS[d.type].shards; }
+  function collectShards(s, slain, message) {
+    const shards = slain.reduce((n, d) => n + shardDrop(d), 0);
+    s.res.c += shards;
+    say(s, `${message}, leaving ${shards || 'no'} crystal shard${shards === 1 ? '' : 's'}.`, 'good');
+  }
   function strike(s, unitId, demonId) {
     const d = strikeTargets(s, unitId).find(d => d.id === demonId);
     if (!d) return { ok: false, msg: 'Out of reach' };
     const u = s.units.find(e => e.id === unitId), name = unitName(u), dmg = strikeDamage(s, u, d);
     d.hp -= dmg; d.pressed = (d.pressed || 0) + 1; u.struck = true; u.moved = true;
     if (d.hp <= 0) {
-      const { name: foe, shards } = DEMONS[d.type];
       s.demons = s.demons.filter(e => e !== d);
-      s.res.c += shards;
-      say(s, `Your ${name} slew ${d.type === 'prince' ? 'the' : d.type === 'imp' ? 'an' : 'a'} ${foe}, leaving ${shards} crystal shard${shards === 1 ? '' : 's'}.`, 'good');
+      collectShards(s, [d], `Your ${name} slew ${d.type === 'prince' ? 'the' : d.type === 'imp' ? 'an' : 'a'} ${DEMONS[d.type].name}`);
       creditKill(s, u);
     }
     return { ok: true, dmg, slain: d.hp <= 0 };
@@ -598,7 +623,7 @@
     const p = dumpProblem(s, x, y);
     if (p) return { ok: false, msg: p };
     const t = tile(s, x, y);
-    const d = { x, y, pile: t.c, erupt: 6, full: false };
+    const d = { x, y, pile: t.c, peak: t.c, erupt: 6, full: false };
     s.dumps.push(d);
     t.c = dumpStrength(d);
     say(s, `Marked a dump. Lifted corruption piles up here until it holds ${DUMP_CAP}, and it erupts every few turns.`);
@@ -630,8 +655,9 @@
     const n = Math.min(t.c, BUILDINGS.lodge.lifts - lodge.used, DUMP_CAP - d.pile);
     lodge.used += n;
     d.pile += n;
+    d.peak = Math.max(d.peak, d.pile);
     t.c -= n;
-    tile(s, d.x, d.y).c = dumpStrength(d);
+    tile(s, d.x, d.y).c = delveTier(d.pile);
     if (d.pile >= DUMP_CAP) { d.full = true; say(s, `The dump at ${d.x + 1},${d.y + 1} is full. Mark a new dump to keep lifting.`, 'bad'); }
     return { ok: true };
   }
@@ -658,7 +684,7 @@
     }
     for (let i = 0; i < horrors; i++) {
       const spot = freeNeighbor(s, chapel.x, chapel.y);
-      if (spot && spawnDemon(s, spot[0], spot[1], 5)) risen++;
+      if (spot && spawnDemon(s, spot[0], spot[1], 'horror')) risen++;
     }
     say(s, `The Chapel at ${chapel.x + 1},${chapel.y + 1} was desecrated: ${lost} tile${lost === 1 ? '' : 's'} of holy ground turned corrupted and ${risen} Horror${risen === 1 ? '' : 's'} climbed out of the ruins.`, 'bad', ['chapel', 'Chapel desecrated', chapel.x, chapel.y]);
   }
@@ -699,7 +725,7 @@
     }
     spots.sort((a, b) => a[2] - b[2]);
     const n = Math.min(spots.length, 3, 1 + Math.floor(sum / 20));
-    for (let i = 0; i < n; i++) spawnDemon(s, spots[i][0], spots[i][1], tile(s, spots[i][0], spots[i][1]).c);
+    for (const [tx, ty] of spots.slice(0, n)) spawnDemon(s, tx, ty, demonTypeFor(tile(s, tx, ty).c));
     say(s, `The priests began a ritual. ${n} demon${n === 1 ? '' : 's'} rose to stop it. Keep them away for ${RITUAL.turns} turns.`, 'bad');
     return { ok: true };
   }
@@ -774,14 +800,13 @@
     if (entityAt(s, x, y)) return 'The tile is taken';
     const near = s.buildings.filter(b => b.type === 'ossuary' && dist(b.x, b.y, x, y) <= SKELETON.reach);
     if (!near.length) return `More than ${SKELETON.reach} tiles from an Ossuary`;
-    if (!near.some(b => b.used < BUILDINGS.ossuary.raises)) return 'That Ossuary has already raised a skeleton this turn';
+    if (!near.some(b => b.used < BUILDINGS.ossuary.raises)) return 'No raises left at nearby Ossuaries this turn';
     if (s.units.filter(u => u.type === 'skeleton').length >= commandLimit(s)) return 'Your Ossuaries command no more skeletons. Lay one to rest or build another';
-    return shortOf(s, SKELETON.cost);
+    return null;
   }
   function raise(s, x, y) {
     const p = raiseProblem(s, x, y);
     if (p) return { ok: false, msg: p };
-    pay(s, SKELETON.cost);
     s.buildings.find(b => b.type === 'ossuary' && b.used < BUILDINGS.ossuary.raises && dist(b.x, b.y, x, y) <= SKELETON.reach).used++;
     const t = tile(s, x, y), u = { id: s.nextId++, type: 'skeleton', x, y, carry: t.c, moved: true };
     u.hp = maxHp(u);
@@ -851,9 +876,8 @@
   }
   // ---------- demons ----------
   function demonTypeFor(c) { return c >= 5 ? 'horror' : c >= 3 ? 'fiend' : 'imp'; }
-  function spawnDemon(s, x, y, c) {
+  function spawnDemon(s, x, y, type) {
     if (s.demons.length >= DEMON_CAP) return null;
-    const type = demonTypeFor(c);
     const d = { id: s.nextId++, type, x, y, hp: DEMONS[type].hp };
     s.demons.push(d);
     return d;
@@ -890,11 +914,38 @@
     d.x = cur % W; d.y = Math.floor(cur / W);
   }
 
-  // The chance that a demon rises from this tile as a turn ends.
-  function riseChance(s, x, y, anchors) {
-    const c = tile(s, x, y).c;
-    if (!c || blocked(s, x, y) || dist(x, y, CENTER, CENTER) <= 3 || !anchors.some(a => dist(a.x, a.y, x, y) <= 3)) return 0;
-    return 0.003 * c * (s.faction === 'undead' ? SKELETON.stir : 1);
+  function releaseDemon(s, d, type) {
+    const spot = freeNeighbor(s, d.x, d.y);
+    const born = spot && spawnDemon(s, spot[0], spot[1], type);
+    if (born) {
+      born.fromDump = true;
+      d.pile = Math.max(0, d.pile - { imp: 1, fiend: 3, horror: 5 }[type]);
+      tile(s, d.x, d.y).c = delveTier(d.pile);
+    }
+    return born;
+  }
+
+  // Dumps disturb themselves. Otherwise only settlements within three tiles disturb this ground. In overlapping zones
+  // use the one closest to the Scar, without rolling twice for the same tile.
+  function riseRisk(s, x, y, anchors = [...s.buildings, ...s.trees], mined = false) {
+    let c = tile(s, x, y).c;
+    if (!c) return null;
+    const dump = dumpAt(s, x, y);
+    if (!dump && (blocked(s, x, y) || dist(x, y, CENTER, CENTER) <= 3)) return null;
+    if (dump && !mined) {
+      const copies = s.dumps.map(d => ({ ...d }));
+      mineDumps(s, copies);
+      c = delveTier(copies[s.dumps.indexOf(dump)].pile);
+      if (!c) return null;
+    }
+    let distance = dump ? dist(x, y, CENTER, CENTER) - 1 : Infinity;
+    for (const a of anchors) {
+      if (dist(a.x, a.y, x, y) <= 3) distance = Math.min(distance, dist(a.x, a.y, CENTER, CENTER) - 1);
+    }
+    if (distance === Infinity) return null;
+    const type = distance > 5 ? 'imp' : distance <= 2 && c >= 4 ? 'horror' : 'fiend';
+    const rate = distance > 5 ? 0.008 : distance > 2 ? 0.009 : 0.01;
+    return { type, chance: rate * c * (s.faction === 'undead' ? SKELETON.stir : 1) };
   }
   // Where harm can come from. now: the most damage each tile could take when this turn ends, from demons beside it and dumps about to erupt.
   // next: the most the demons here now could deal there a turn later, since each either strikes or takes one step a turn.
@@ -907,10 +958,10 @@
       around(d.x, d.y).forEach(([x, y]) => { now[idx(x, y)] += atk; });
       new Set(steps.flatMap(([x, y]) => around(x, y)).map(([x, y]) => idx(x, y))).forEach(i => { next[i] += atk; });
     }
-    for (const d of s.dumps) if (d.pile > 0 && d.erupt === 1) around(d.x, d.y).forEach(([x, y]) => { now[idx(x, y)] += dumpStrength(d) * 2; });
+    for (const d of s.dumps) if (d.peak && d.erupt === 1) around(d.x, d.y).forEach(([x, y]) => { now[idx(x, y)] += DELVE[dumpStrength(d)].damage; });
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const chance = riseChance(s, x, y, anchors);
-      if (chance) rise.push([x, y, demonTypeFor(tile(s, x, y).c), chance]);
+      const risk = riseRisk(s, x, y, anchors);
+      if (risk) rise.push([x, y, risk.type, risk.chance]);
     }
     return { now, next, rise };
   }
@@ -964,11 +1015,7 @@
     const slain = s.demons.filter(d => d.hp <= 0);
     events.kills = slain.length;
     s.demons = s.demons.filter(d => d.hp > 0);
-    if (slain.length) {
-      const shards = slain.reduce((n, d) => n + DEMONS[d.type].shards, 0);
-      s.res.c += shards;
-      say(s, `Your defenders slew ${slain.length} demon${slain.length === 1 ? '' : 's'}, leaving ${shards} crystal shard${shards === 1 ? '' : 's'}.`, 'good');
-    }
+    if (slain.length) collectShards(s, slain, `Your defenders slew ${slain.length} demon${slain.length === 1 ? '' : 's'}`);
 
     // 2. Production.
     // Gatherers draw from a finite reserve and collapse when it runs out; capitals produce forever.
@@ -987,15 +1034,10 @@
         say(s, `Your ${def.name} at ${b.x + 1},${b.y + 1} is worked out and has collapsed. Build another to keep the ${Object.keys(def.prod)[0]} coming.`, 'bad', [b.type, `${def.name} collapsed`, b.x, b.y]);
       }
     }
-    // Each mine pays crystals by the strength of the fullest dump it touches and digs corruption out of it.
-    for (const m of s.buildings.filter(b => b.type === 'mine')) {
-      const d = s.dumps.filter(d => d.pile > 0 && dist(m.x, m.y, d.x, d.y) <= 1).sort((a, b) => b.pile - a.pile)[0];
-      if (!d) continue;
-      earned('c', dumpStrength(d));
-      d.pile = Math.max(0, d.pile - MINE_DIG);
-      tile(s, d.x, d.y).c = dumpStrength(d);
+    if (s.dumps.length) {
+      earned('c', mineDumps(s, s.dumps));
+      for (const d of s.dumps) tile(s, d.x, d.y).c = delveTier(d.pile);
     }
-    clearSpent(s);
 
     // 3. Holy ground burns the demons on it, and rituals finish.
     const blessings = [];
@@ -1024,10 +1066,8 @@
 
     const burned = s.demons.filter(d => d.hp <= 0);
     if (burned.length) {
-      const shards = burned.reduce((n, d) => n + DEMONS[d.type].shards, 0);
-      s.res.c += shards;
       s.demons = s.demons.filter(d => d.hp > 0);
-      say(s, `Holy fire burned ${burned.length} demon${burned.length === 1 ? '' : 's'}, leaving ${shards} crystal shard${shards === 1 ? '' : 's'}.`, 'good');
+      collectShards(s, burned, `Holy fire burned ${burned.length} demon${burned.length === 1 ? '' : 's'}`);
     }
 
     // 4. Fire eats burning trees and spreads. Then trees that aren't burning grow and drink corruption.
@@ -1049,11 +1089,14 @@
       const stage = t.age >= TREE.grow[2] ? 3 : t.age >= TREE.grow[1] ? 2 : 1;
       if (stage > t.stage) { t.hp += TREE.hp[stage] - TREE.hp[t.stage]; t.stage = stage; }
       if (t.stage < 2) continue;
-      const r = t.stage === 3 ? 2 : 1;
+      const bloom = t.stage === 3 && s.faction === 'elves' && s.siege.state === 'broken';
+      const r = bloom ? 3 : t.stage - 1;
       for (let n = 0; n < t.stage - 1; n++) {
         let best = null;
         for (let y = t.y - r; y <= t.y + r; y++) for (let x = t.x - r; x <= t.x + r; x++) {
           if (!inMap(x, y) || isDump(s, x, y) || tile(s, x, y).c === 0 || scarGuarded(s, x, y)) continue;
+          // The Great Bloom extends elder roots only into the Scar.
+          if (bloom && !isScar(x, y) && dist(t.x, t.y, x, y) > 2) continue;
           if (!best || tile(s, x, y).c > tile(s, best[0], best[1]).c) best = [x, y];
         }
         if (!best) break;
@@ -1150,36 +1193,35 @@
       return events;
     }
 
-    // 6. Corruption near your people spawns demons. Stronger corruption, bigger demons.
+    // 6. Corruption near your people spawns demons.
     const anchors = [...s.buildings, ...s.trees];
     let spawned = 0;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const chance = riseChance(s, x, y, anchors);
-      if (chance && rand(s) < chance && spawnDemon(s, x, y, tile(s, x, y).c)) spawned++;
+      const risk = riseRisk(s, x, y, anchors, true);
+      if (!risk || rand(s) >= risk.chance) continue;
+      const dump = dumpAt(s, x, y);
+      if (dump) {
+        const born = releaseDemon(s, dump, risk.type);
+        if (born) say(s, `${born.type === 'imp' ? 'An' : 'A'} ${DEMONS[born.type].name} escaped the dump at ${x + 1},${y + 1}.`, 'bad', [born.type, 'Demon escaped a dump', x, y]);
+      } else if (spawnDemon(s, x, y, risk.type)) spawned++;
     }
-    siegeStep(s);
+    siegeStep(s, watch);
     for (const d of [...s.dumps]) {
-      if (d.pile <= 0) continue;
+      if (!d.peak) continue;
       if (--d.erupt > 0) {
         if (d.erupt === 1) say(s, `The dump at ${d.x + 1},${d.y + 1} is rumbling. It erupts next turn.`, 'bad');
         continue;
       }
-      // Eruption: a wave of demons sized by the pile, corruption spills onto the tiles around,
-      // and the blast hits every building touching the dump, including its mines.
-      // Every demon is made of the pile: it takes its corruption out of the dump, so each eruption leaves a weaker dump.
+      // Mining can empty the pile, but the peak has already awakened the whole wave.
       const str = dumpStrength(d);
       const blast = { x: d.x, y: d.y, born: [], spilled: [], hurt: [] };
       watch('eruption', blast);
-      const wave = Math.min(4, 1 + Math.floor(d.pile / 25));
       const kinds = {};
-      for (let i = 0; i < wave && d.pile > 0; i++) {
-        const p = d.pile, c = p >= 40 ? 5 : p >= 15 ? 3 : 1;
-        const spot = freeNeighbor(s, d.x, d.y);
-        const born = spot && spawnDemon(s, spot[0], spot[1], c);
+      for (const type of DELVE[str].wave) {
+        const born = releaseDemon(s, d, type);
         if (!born) break;
         blast.born.push({ ...born });
-        d.pile = Math.max(0, p - c);
-        const name = DEMONS[demonTypeFor(c)].name;
+        const name = DEMONS[born.type].name;
         kinds[name] = (kinds[name] || 0) + 1;
       }
       const burst = Object.entries(kinds).map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`).join(' and ') || 'no demons';
@@ -1193,10 +1235,12 @@
       let hit = 0;
       const golem = s.units.find(u => u.type === 'golem' && dist(u.x, u.y, d.x, d.y) <= 1);
       const scorched = golem ? [] : s.units.filter(u => !UNITS[u.type].blastproof && dist(u.x, u.y, d.x, d.y) <= 1);
-      const burn = e => { e.hp -= str * 2; blast.hurt.push({ to: e.id, dmg: str * 2 }); };
+      const damage = DELVE[str].damage;
+      const burn = e => { e.hp -= damage; blast.hurt.push({ to: e.id, dmg: damage }); };
       scorched.forEach(burn);
       if (golem) burn(golem); // it takes the blast once, for every building and troop there
       else for (const b of s.buildings) if (dist(b.x, b.y, d.x, d.y) <= 1) { burn(b); hit++; }
+      d.peak = d.pile;
       tile(s, d.x, d.y).c = dumpStrength(d);
       blast.pile = d.pile;
       say(s, `The dump at ${d.x + 1},${d.y + 1} erupted: ${burst} burst out and ${spilled} corruption spilled back onto the land${hit ? `, shaking ${hit} building${hit === 1 ? '' : 's'}` : ''}. ${d.pile ? `It has ${d.pile} corruption left.` : 'It is empty.'}`, 'bad', ['erupting', 'Dump erupted', d.x, d.y]);
@@ -1218,7 +1262,7 @@
     const souring = [];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const t = tile(s, x, y);
-      if (t.t === 'water' || t.c > 0 || t.h > 0 || land.has(idx(x, y)) || entityAt(s, x, y)) continue;
+      if (t.t === 'water' || t.c > 0 || t.h > 0 || land.has(idx(x, y)) || entityAt(s, x, y) || isDump(s, x, y)) continue;
       let strong = false;
       for (let dy = -1; dy <= 1 && !strong; dy++) for (let dx = -1; dx <= 1; dx++) {
         if (inMap(x + dx, y + dy) && tile(s, x + dx, y + dy).c >= 3) { strong = true; break; }
@@ -1274,7 +1318,7 @@
   // What ending the turn now would bring in, apart from the shards of slain demons. It plays the turn on a copy, so it can't disagree with the rules.
   function income(s) { return s.over ? { c: 0, stone: 0, wood: 0, food: 0 } : endTurn(structuredClone(s)).income; }
 
-  function siegeStep(s) {
+  function siegeStep(s, watch) {
     const g = s.siege;
     if (g.state === 'dormant') {
       // Only something you place wakes it, so you choose when the siege starts.
@@ -1306,6 +1350,10 @@
     if (g.wave === WAVES.length && !s.demons.some(d => d.siege)) {
       g.state = 'broken';
       say(s, 'The last defender has fallen. The Scar is open to cleansing, and the blight surges have stopped.', 'good');
+      if (s.faction === 'elves') {
+        say(s, 'The Great Bloom begins. Elder roots now reach 3 tiles into the Scar instead of 2.', 'good', ['tree3', 'The Great Bloom', CENTER, CENTER]);
+        watch('bloom');
+      }
     }
   }
   function siegeLeft(s) { return s.demons.filter(d => d.siege).length; }
@@ -1319,9 +1367,9 @@
 
   const api = {
     W, H, CENTER, RESOURCES, FACTIONS, generateMap, MAPS, visibility, reveal, BUILDINGS, UNITS, DEMONS, TREE, FIRE, TREANT, RITUAL, HOLY, DESECRATION,
-    newGame, endTurn, income, danger, tile, territory, entityAt, isScar, isDump, dumpAt, openDump, DUMP_CAP, dumpStrength, eruptEvery, dist, idx, touchesWater,
-    buildProblem, build, preview, recruitProblem, recruit, moveTargets, moveUnit, strikeTargets, strike, strikeDamage, pressBonus, PRESS,
-    dumpProblem, setDump, liftProblem, lift, liftsLeft,
+    newGame, endTurn, income, danger, riseRisk, tile, territory, entityAt, isScar, isDump, dumpAt, openDump, DUMP_CAP, dumpStrength, eruptEvery, dist, idx, touchesWater,
+    buildProblem, build, preview, recruitProblem, recruit, moveTargets, moveUnit, strikeTargets, strike, strikeDamage, shardDrop, pressBonus, PRESS,
+    dumpProblem, setDump, liftProblem, lift, liftsLeft, DELVE, delveTier,
     ritualProblem, startRitual, chapelLinks, plantProblem, plant, plantsLeft, wakeProblem, wake, wakesLeft,
     SKELETON, RANKS, isKnight, unitName, COLOSSUS, maxHp, attackOf, isSworn, fuseProblem, fuse, fuseGroup, raiseProblem, raise, raisesLeft, commandLimit, restProblem, layToRest, restsLeft,
     scarRemaining, turnsToSurge, costText, shortOf, capital, WAVES, siegeLeft,
