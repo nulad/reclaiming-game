@@ -936,7 +936,7 @@
   }
 
   // ---------- end of turn ----------
-  // `watch(kind, what)` is called just before strikes, demon turns and eruptions change the board. `what` is filled in as they resolve,
+  // `watch(kind, what)` is called just before each animated phase changes the board. `what` is filled in as events resolve,
   // so read it once endTurn returns.
   function endTurn(s, watch = () => {}) {
     if (s.over) return;
@@ -972,6 +972,7 @@
 
     // 2. Production.
     // Gatherers draw from a finite reserve and collapse when it runs out; capitals produce forever.
+    const depleted = [];
     for (const b of [...s.buildings]) {
       const def = BUILDINGS[b.type];
       for (const k in def.prod || {}) {
@@ -980,6 +981,8 @@
         if (def.reserve) b.left -= n;
       }
       if (def.reserve && b.left <= 0) {
+        if (!depleted.length) watch('depleted', depleted);
+        depleted.push(b.id);
         s.buildings = s.buildings.filter(e => e !== b);
         say(s, `Your ${def.name} at ${b.x + 1},${b.y + 1} is worked out and has collapsed. Build another to keep the ${Object.keys(def.prod)[0]} coming.`, 'bad', [b.type, `${def.name} collapsed`, b.x, b.y]);
       }
@@ -995,6 +998,8 @@
     clearSpent(s);
 
     // 3. Holy ground burns the demons on it, and rituals finish.
+    const blessings = [];
+    if (s.rituals.some(r => r.left === 1)) watch('bless', blessings);
     s.demons.forEach(d => { if (tile(s, d.x, d.y).h > 0) d.hp -= HOLY.burn; });
     for (const r of [...s.rituals]) {
       r.left--;
@@ -1003,12 +1008,14 @@
         continue;
       }
       s.demons.forEach(d => { if (dist(d.x, d.y, r.x, r.y) <= 2) d.hp -= 8; });
+      const ground = [];
+      blessings.push({ id: r.id, ground });
       let removed = 0;
       for (let y = r.y - 1; y <= r.y + 1; y++) for (let x = r.x - 1; x <= r.x + 1; x++) {
         if (!inMap(x, y) || isDump(s, x, y) || scarGuarded(s, x, y)) continue;
         const t = tile(s, x, y);
         removed += t.c; t.c = 0;
-        if (t.t !== 'water') t.h = HOLY.turns;
+        if (t.t !== 'water') { t.h = HOLY.turns; ground.push([x, y]); }
       }
       earned('c', removed);
       s.rituals = s.rituals.filter(e => e !== r);
@@ -1035,7 +1042,7 @@
       if (caught.length) say(s, `The fire spread to ${caught.length} more tree${caught.length === 1 ? '' : 's'}.`, 'bad');
       if (ash) say(s, `${ash} tree${ash === 1 ? '' : 's'} burned down.`, 'bad', ['tree3', 'Trees burned down', burnedDown[0].x, burnedDown[0].y]);
     }
-    let absorbed = 0;
+    const roots = [];
     for (const t of s.trees) {
       if (t.fire) continue;
       t.age++;
@@ -1050,7 +1057,9 @@
           if (!best || tile(s, x, y).c > tile(s, best[0], best[1]).c) best = [x, y];
         }
         if (!best) break;
-        tile(s, best[0], best[1]).c--; absorbed++;
+        if (!roots.length) watch('roots', roots);
+        roots.push({ id: t.id, x: best[0], y: best[1], stage: t.stage });
+        tile(s, best[0], best[1]).c--;
       }
     }
     // Elder trees drop a sapling next to them every few turns, on the side with the most corruption,
@@ -1069,7 +1078,7 @@
     }
     s.trees.push(...seeded);
     if (seeded.length) say(s, `Your elder trees seeded ${seeded.length} new sapling${seeded.length === 1 ? '' : 's'} toward the corruption.`, 'good');
-    if (absorbed) { earned('c', absorbed); say(s, `Your trees drank ${absorbed} corruption and bore ${absorbed} crystal fruit.`, 'good'); }
+    if (roots.length) { earned('c', roots.length); say(s, `Your trees drank ${roots.length} corruption and bore ${roots.length} crystal fruit.`, 'good'); }
 
     // 5. Demons move and attack.
     const acts = [];
@@ -1087,6 +1096,7 @@
         const dmg = Math.max(1, DEMONS[d.type].atk - (isKnight(hit) ? SKELETON.armour : 0));
         hit.hp -= dmg;
         const act = { by: d.id, to: hit.id, dmg };
+        if (hit.hp <= 0 && adjacent[0].kind === 'building') act.destroyed = true;
         acts.push(act);
         if (d.type === 'horror' && hit.type === 'treant' && hit.hp > 0 && !hit.fire) {
           hit.fire = act.fire = true;

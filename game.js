@@ -125,7 +125,6 @@
     if (mode === 'raise') return R.raise(G, x, y);
     if (mode === 'rest') return R.layToRest(G, x, y);
     if (mode === 'fuse') return R.fuse(G, x, y);
-    if (mode === 'build') return R.build(G, ui.build, x, y);
   }
   function close() { ui.mode = null; ui.unitId = null; ui.menu = null; ui.build = null; }
   function foes(u) { return R.strikeTargets(G, u.id).filter(d => !G.fog || ui.vis[R.idx(d.x, d.y)]); } // the demons you can see and it can hit
@@ -174,7 +173,11 @@
         else toast(p, true);
         return finish();
       }
+      if (ui.mode === 'build') return build(ui.build, x, y);
       const before = R.tile(G, x, y).c, crystals = G.res.c;
+      const scene = !calm.matches && ['lift', 'raise', 'wake', 'fuse'].includes(ui.mode) && {
+        kind: ui.mode, board: structuredClone(G), what: { x, y, before },
+      };
       modeAct(ui.mode, x, y);
       if (ui.mode === 'lift') toast(`Lifted ${before - R.tile(G, x, y).c} corruption onto the dump. ${R.liftsLeft(G)} left this turn.`);
       else if (ui.mode === 'dump') toast('Dump chosen. Now lift soil onto it.');
@@ -183,10 +186,10 @@
       else if (ui.mode === 'wake') toast('The tree woke as a Treant. It can move next turn.');
       else if (ui.mode === 'raise') toast(`A Skeleton rose carrying ${before} corruption. It can move next turn.`);
       else if (ui.mode === 'rest') toast(`Laid to rest for ${G.res.c - crystals} crystal${G.res.c - crystals === 1 ? '' : 's'}.`);
-      else if (ui.mode === 'build') toast(`${R.BUILDINGS[ui.build].name} built.`);
       else if (ui.mode === 'fuse') toast('Four Skeletons fused into a Bone Colossus. It can move next turn.');
       const keep = ((ui.mode === 'raise' || ui.mode === 'rest') && anyTarget(ui.mode)) || (ui.mode === 'lift' && R.liftsLeft(G) > 0) || (ui.mode === 'plant' && R.plantsLeft(G) > 0) || (ui.mode === 'wake' && G.trees.some(t => !R.wakeProblem(G, t.x, t.y)));
       if (!keep) ui.mode = null;
+      if (scene) return playBack([scene]);
       return finish();
     }
     const u = G.units.find(e => e.x === x && e.y === y);
@@ -322,6 +325,16 @@
     const s = known();
     for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) if (!R.buildProblem(G, ui.build, x, y)) ui.spots.set(R.idx(x, y), spotOf(s, ui.build, x, y));
   }
+  function build(type, x, y) {
+    const board = calm.matches ? null : structuredClone(G);
+    const r = R.build(G, type, x, y);
+    toast(r.ok ? `${R.BUILDINGS[type].name} built.` : r.msg, !r.ok);
+    if (!r.ok) return render();
+    close();
+    if (!board) return render();
+    show(x, y);
+    playBack([{ kind: 'build', board, what: { type, x, y } }]);
+  }
   function startBuild(type) {
     close(); ui.mode = 'build'; ui.build = type; findSpots();
     // begin on the most useful spot that carries no warning
@@ -456,7 +469,14 @@
     b.innerHTML = `<span class="pic">${icon(pic, 34)}</span><span>${name}<small>${sub}</small></span>`;
     return b;
   }
-  function train(b, type) { const r = R.recruit(G, b.id, type); toast(r.ok ? `${R.UNITS[type].name} ready. Moves next turn.` : r.msg, !r.ok); render(); }
+  function train(b, type) {
+    const r = R.recruit(G, b.id, type);
+    toast(r.ok ? `${R.UNITS[type].name} ready. Moves next turn.` : r.msg, !r.ok);
+    if (!r.ok || !R.UNITS[type].great || calm.matches) return render();
+    const board = structuredClone(G), unit = board.units.pop();
+    show(unit.x, unit.y);
+    playBack([{ kind: type, board, what: unit }]);
+  }
   function renderDock() {
     const open = openTask(), list = todo(), after = list.filter(t => t.id !== open), up = after[0], box = $('choices');
     box.innerHTML = '';
@@ -657,7 +677,7 @@
           if (p && /^Must /.test(p)) continue; // wrong terrain for this building
           const why = p && !d.desc.includes(p) ? ` · ${p}` : '';
           const spot = !p || /^Needs/.test(p) ? spotOf(s, type, x, y) : null;
-          const b = button(`Build ${d.name}`, `${R.costText(G, d.cost)} · ${d.desc}${why}${spot ? `<span class="gives">Here: ${spot.html}</span>` : ''}`, () => { const r = R.build(G, type, x, y); toast(r.ok ? `${d.name} built.` : r.msg, !r.ok); render(); }, { disabled: !!p });
+          const b = button(`Build ${d.name}`, `${R.costText(G, d.cost)} · ${d.desc}${why}${spot ? `<span class="gives">Here: ${spot.html}</span>` : ''}`, () => build(type, x, y), { disabled: !!p });
           if (spot) {
             b.onpointerenter = e => { if (e.pointerType === 'mouse' && !play) { ui.peek = { type, x, y, p: spot }; draw(); } };
             b.onpointerleave = () => { if (ui.peek) { ui.peek = null; draw(); } };
@@ -885,6 +905,14 @@
     ctx.fillStyle = hp / max > 0.5 ? '#7fd18b' : hp / max > 0.25 ? '#e6c36a' : '#f07a7a';
     ctx.fillRect(x * T + 4, y * T + 2, Math.max(1, w * hp / max), 3);
   }
+  function rankStar(sx, sy, radius) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 5, rr = radius * (i % 2 ? 0.45 : 1);
+      ctx.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr);
+    }
+    ctx.closePath(); ctx.fillStyle = '#ffcf5a'; ctx.fill(); ctx.strokeStyle = '#4a3300'; ctx.lineWidth = 1; ctx.stroke();
+  }
   function letter(ch, cx, cy, size, color, edge) {
     ctx.fillStyle = color; ctx.font = `700 ${size}px system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -903,7 +931,7 @@
     const land = R.territory(G);
     const rooted = new Set([...G.buildings, ...G.trees, ...G.dumps, ...G.rituals].map(o => R.idx(o.x, o.y)));
     const over = []; // health bars and carried corruption, drawn above every sprite
-    const targets = targetsFor(), lens = ui.lens && !play;
+    const targets = play ? [] : targetsFor(), lens = ui.lens && !play;
     ctx.clearRect(0, 0, T * R.W, T * R.H);
     ctx.save();
     if (play && play.shake) ctx.translate(...play.shake);
@@ -1010,11 +1038,7 @@
       ctx.globalAlpha = spent ? 0.65 : 1;
       stand(R.isKnight(u) ? 'skeletonBig' : u.type, u.x, u.y, 0.94, spent ? 0 : breathOf(u.id)); // one that is done stands still
       ctx.globalAlpha = 1;
-      if (ranked) { // a gold star for a troop that earned its rank
-        const sx = cx - T * 0.27, sy = cy - T * 0.25; ctx.beginPath();
-        for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = T * (i % 2 ? 0.09 : 0.2); ctx.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr); }
-        ctx.closePath(); ctx.fillStyle = '#ffcf5a'; ctx.fill(); ctx.strokeStyle = '#4a3300'; ctx.lineWidth = 1; ctx.stroke();
-      }
+      if (ranked) rankStar(cx - T * 0.27, cy - T * 0.25, T * 0.2);
       if (ui.guard.has(u.id)) { // a shield for a troop on guard
         const gx = cx - T * 0.3, gy = cy + T * 0.2, r = T * 0.15;
         ctx.beginPath(); ctx.moveTo(gx - r, gy - r); ctx.lineTo(gx + r, gy - r); ctx.lineTo(gx + r, gy + r * 0.3); ctx.lineTo(gx, gy + r * 1.4); ctx.lineTo(gx - r, gy + r * 0.3); ctx.closePath();
@@ -1057,7 +1081,7 @@
     if (lens) drawDamage();
     if (!play) drawPreview();
     // selection
-    if (ui.sel) {
+    if (ui.sel && !play) {
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
       ctx.strokeRect(ui.sel[0] * T + 1.5, ui.sel[1] * T + 1.5, T - 3, T - 3);
     }
@@ -1086,11 +1110,22 @@
   function cue(at, len, show, end) { play.cues.push({ at, until: at + len, len, show, end }); }
   function dot(x, y, size, color) { const s = Math.max(2, Math.round(size * T)); ctx.fillStyle = color; ctx.fillRect(Math.round(x * T - s / 2), Math.round(y * T - s / 2), s, s); }
 
-  function playBack(phases) { play = { phases }; nextPhase(performance.now()); }
+  function playBack(phases) {
+    // Compare before playback mutates snapshots. A troop may earn a rank and die later in the same turn.
+    play = { phases: [] };
+    phases.forEach((phase, i) => {
+      play.phases.push(phase);
+      if (!['duel', 'strikes', 'demons', 'eruption'].includes(phase.kind)) return;
+      const board = phases[i + 1]?.board || G, before = new Map(phase.board.units.map(u => [u.id, spriteOf(u)]));
+      const promoted = board.units.filter(u => before.has(u.id) && before.get(u.id) !== spriteOf(u));
+      if (promoted.length) play.phases.push({ kind: 'promote', board, what: promoted.map(u => ({ u, from: before.get(u.id) })) });
+    });
+    nextPhase(performance.now());
+  }
   function nextPhase(now) {
     const p = play.phases.shift();
     if (!p) return settle();
-    if (p.kind !== 'walk') p.board.units.forEach(u => { u.moved = false; }); // no one is dimmed while fighting
+    if (['strikes', 'demons', 'duel'].includes(p.kind)) p.board.units.forEach(u => { u.moved = false; });
     Object.assign(play, { view: p.board, vis: R.visibility(p.board), cues: [], pose: new Map(), hits: new Map(), fx: [], shake: null, start: now });
     SCENES[p.kind](p.what);
     play.raf = requestAnimationFrame(tick);
@@ -1115,6 +1150,42 @@
     if (!sees(x, y)) return;
     cue(at, 240, k => play.fx.push(() => { for (let i = 0; i < n; i++) { const a = i * 2.4, r = 0.12 + 0.42 * k; dot(x + 0.5 + Math.cos(a) * r, y + 0.5 + Math.sin(a) * r, 0.12 * (1 - k), color); } }));
   }
+  const COLLAPSE = 920;
+  function collapse(at, b, depleted) {
+    const { id, type, x, y } = b, cx = x + 0.5, foot = y + 0.98;
+    const tint = type === 'chapel' ? '#ff3965' : FACTION_STYLE[play.view.faction].light;
+    const color = depleted ? '#d1b389' : tint;
+    cue(at, COLLAPSE, k => {
+      pose(id, { hide: true });
+      play.fx.push(() => {
+        const { left, top, dw, dh } = place(type, x, y, 0.98), img = sprite(type, dw, dh);
+        const p = Math.max(0, (k - 0.12) / 0.88);
+        if (!depleted) {
+          glow(cx, y + 0.5, 1.6, color, 1 - p);
+          if (type === 'chapel') ring(cx, y + 0.5, 0.5 + 1.4 * p, color, p);
+        }
+        // Fracture the actual sprite. Exhausted sites fold inward instead of exploding.
+        for (let i = 0; i < 12; i++) {
+          const col = i % 4, row = Math.floor(i / 4);
+          const sx = Math.floor(dw * col / 4), sy = Math.floor(dh * row / 3);
+          const w = Math.floor(dw * (col + 1) / 4) - sx, h = Math.floor(dh * (row + 1) / 3) - sy;
+          const q = Math.max(0, Math.min(1, p * 1.5 - (depleted ? (2 - row) * 0.2 : (i * 7 % 5) * 0.08)));
+          const dx = (col - 1.5) * q * (depleted ? -0.12 : 0.65), lift = depleted ? 0 : 4 * q * (1 - q) * (0.2 + (i % 3) * 0.24);
+          const py = (top + sy + h / 2) / dpr;
+          ctx.save(); ctx.globalAlpha = Math.min(1, (1 - p) * 4);
+          ctx.translate((left + sx + w / 2) / dpr + T * dx, py + (foot * T - py) * q * q - T * lift);
+          ctx.rotate((i % 2 ? 1 : -1) * q * (depleted ? 0.6 : 3));
+          ctx.scale(1 - 0.5 * q, 1 - 0.6 * q);
+          ctx.drawImage(img, sx, sy, w, h, -w / (2 * dpr), -h / (2 * dpr), w / dpr, h / dpr); ctx.restore();
+        }
+        for (let i = 0; i < 24; i++) {
+          const q = Math.max(0, (p - i % 4 * 0.1) / (1 - i % 4 * 0.1));
+          const dx = Math.sin(i * 2.4) * (0.35 + q), rise = q * (0.5 + i % 5 * 0.28);
+          if (q) dot(cx + dx, foot - rise * (depleted ? 0.55 : 1), 0.18 * (1 - q), depleted || i % 3 ? color : '#ff933d');
+        }
+      });
+    }, () => { play.view.buildings = play.view.buildings.filter(o => o.id !== id); });
+  }
   function hurt(at, id, dmg) {
     const e = find(id);
     if (!e) return;
@@ -1122,8 +1193,13 @@
     const side = [0, 0.5, -0.5][(play.hits.set(id, (play.hits.get(id) || 0) + 1).get(id) - 1) % 3]; // so several blows on one target stay readable
     cue(at, 110, () => pose(id, { white: true }));
     if (sees(e.x, e.y)) cue(at, 600, k => play.fx.push(() => letter(`-${dmg}`, (e.x + 0.5 + side) * T, (e.y + 0.35 - 0.45 * k) * T, Math.max(11, Math.round(T * 0.42)), '#fff', '#8a1020')));
-    if (e.hp <= 0) cue(at + 110, 300, k => pose(id, { hide: Math.floor(k * 6) % 2 === 1 }), () => {
-      for (const l of ['units', 'demons', 'buildings', 'trees', 'rituals']) play.view[l] = play.view[l].filter(o => o !== e);
+    if (e.hp > 0) return;
+    if (R.BUILDINGS[e.type]) {
+      show(e.x, e.y);
+      return collapse(at + 110, e, false);
+    }
+    cue(at + 110, 300, k => pose(id, { hide: Math.floor(k * 6) % 2 === 1 }), () => {
+      for (const l of ['units', 'demons', 'trees', 'rituals']) play.view[l] = play.view[l].filter(o => o !== e);
     });
   }
   function attack(at, h) {
@@ -1383,7 +1459,304 @@
     return at + duration;
   }
 
+  // Map effects use tile coordinates, even if the board is resized mid-animation.
+  function glow(x, y, radius, color, strength) {
+    const light = ctx.createRadialGradient(x * T, y * T, 0, x * T, y * T, radius * T);
+    light.addColorStop(0, color); light.addColorStop(1, 'transparent');
+    ctx.save(); ctx.globalAlpha = strength; ctx.fillStyle = light;
+    ctx.fillRect((x - radius) * T, (y - radius) * T, 2 * radius * T, 2 * radius * T); ctx.restore();
+  }
+  function ring(x, y, radius, color, k) {
+    ctx.save(); ctx.translate(x * T, y * T); ctx.scale(T, T);
+    ctx.globalAlpha = Math.sin(Math.PI * k); ctx.strokeStyle = color; ctx.lineWidth = 0.06;
+    ctx.beginPath(); ctx.arc(0, 0, radius, 0, 2 * Math.PI); ctx.stroke();
+    ctx.rotate(k * 2); ctx.lineWidth = 0.035;
+    for (let i = 0; i < 3; i++) { ctx.rotate(Math.PI / 6); ctx.strokeRect(-radius * 0.65, -radius * 0.65, radius * 1.3, radius * 1.3); }
+    ctx.restore();
+  }
+  // Give the new figure a moment at full brightness before the board marks it spent.
+  function arrive(name, x, y, at, color) {
+    burst(at, x, y, color, 14);
+    cue(at, 640, k => play.fx.push(() => {
+      const pulse = Math.sin(Math.PI * k), cx = (x + 0.5) * T, foot = (y + 0.94) * T;
+      glow(x + 0.5, y + 0.5, 1.55, color, 0.9 * (1 - k));
+      ctx.save(); ctx.translate(cx, foot);
+      const scale = 1 + 0.32 * pulse;
+      ctx.scale(scale, scale); ctx.translate(-cx, -foot);
+      stand(name, x, y, 0.94);
+      ctx.restore();
+    }));
+  }
   const SCENES = {
+    build({ type, x, y }) {
+      const faction = play.view.faction, cx = x + 0.5, foot = y + 0.98;
+      const color = { humans: '#ffdc86', dwarves: '#ff9e43', elves: '#afff94', undead: '#d98cff' }[faction];
+      burst(720, x, y, color, 12);
+      cue(0, 960, k => play.fx.push(() => {
+        const { left, top, dw, dh } = place(type, x, y, 0.98), img = sprite(type, dw, dh);
+        const p = Math.min(1, k / 0.75), pulse = Math.sin(Math.PI * k);
+        glow(cx, foot, 1.15, color, pulse * 0.7);
+        ctx.save(); ctx.translate(left / dpr, top / dpr); ctx.scale(1 / dpr, 1 / dpr);
+        if (faction === 'elves') {
+          // Grow from the roots, then let the canopy spread.
+          const w = Math.round(dw * (0.3 + 0.7 * p * p)), h = Math.round(dh * (1 - (1 - p) ** 2));
+          ctx.drawImage(img, Math.round((dw - w) / 2), dh - h, w, h);
+        } else if (faction === 'dwarves') {
+          // Three stone slabs thrust up through the soil, centre last.
+          ctx.beginPath(); ctx.rect(0, 0, dw, dh); ctx.clip();
+          for (let i = 0; i < 3; i++) {
+            const l = Math.floor(dw * i / 3), w = Math.floor(dw * (i + 1) / 3) - l;
+            const q = Math.max(0, Math.min(1, p * 1.6 - [0, 0.6, 0.3][i]));
+            ctx.drawImage(img, l, 0, w, dh, l, Math.round(dh * (1 - q * q)), w, dh);
+          }
+        } else {
+          // Human masons stack courses. The dead summon them from opposite sides.
+          for (let i = 0; i < 4; i++) {
+            const bottom = Math.round(dh * (4 - i) / 4), row = Math.round(dh * (3 - i) / 4);
+            const q = Math.min(1, p * 2.5 - i * 0.5);
+            if (q <= 0) continue;
+            ctx.globalAlpha = Math.min(1, q * 2);
+            const dx = faction === 'undead' ? (i % 2 ? -1 : 1) * T * dpr * (1 - q) : 0;
+            const dy = faction === 'humans' ? -dh * (1 - q * q) * 0.65 : dh * (1 - q) * 0.4;
+            ctx.drawImage(img, 0, row, dw, bottom - row, Math.round(dx), row + Math.round(dy), dw, bottom - row);
+          }
+        }
+        ctx.restore();
+        if (faction === 'undead') ring(cx, y + 0.5, 1.35 - p * 0.8, color, k);
+        for (let i = 0; i < 16; i++) {
+          const side = i % 2 ? 1 : -1, t = (k * 2 + i * 0.37) % 1;
+          if (faction === 'elves') {
+            dot(cx + side * (0.5 + 0.22 * Math.sin(t * 6)), foot - 1.4 * t, 0.14 * pulse, i % 3 ? color : '#51b95c');
+          } else {
+            const height = faction === 'humans' ? p : faction === 'undead' ? t : 0;
+            dot(cx + side * (0.33 + t * 0.64), foot - height - 1.5 * t * (1 - t), 0.16 * pulse * (1 - t), i % 3 ? color : '#fff3cc');
+          }
+        }
+      }));
+    },
+    promote(ranks) {
+      show(ranks[0].u.x, ranks[0].u.y);
+      for (const { u, from } of ranks) {
+        const { x, y } = u, cx = x + 0.5, cy = y + 0.5, name = spriteOf(u);
+        const color = { templar: '#ffdc62', runeguard: '#ff843b', moonwarden: '#a1edff', skeletonBig: '#dc8aff' }[name];
+        burst(440, x, y, color, 16);
+        cue(0, 1240, k => {
+          pose(u.id, { hide: true });
+          play.fx.push(() => {
+            const q = Math.min(1, k / 0.36), pulse = Math.sin(Math.PI * k);
+            glow(cx, cy, 1.6, color, pulse);
+            if (name === 'runeguard') ring(cx, cy, 1.4 - q * 0.68, color, k);
+            for (let i = 0; i < 16; i++) {
+              const a = i * Math.PI / 8, r = 1.3 - q;
+              let dx = Math.cos(a) * r, dy = Math.sin(a) * r;
+              if (name === 'templar') { dx = i % 2 ? dx : 0; dy = i % 2 ? 0 : dy; }
+              if (name === 'moonwarden') { dx = Math.cos(a + 5 * k); dy = 0.46 * Math.sin(a + 5 * k) + 0.7 - 1.6 * k; }
+              if (name === 'skeletonBig') { dx = Math.cos(a + 4 * k) * r; dy = 0.5 - q * (i % 5) / 4; }
+              dot(cx + dx, cy + dy, 0.13 * pulse, i % 3 ? color : '#fff9d6');
+            }
+            stand(q < 1 ? from : name, x, y, 0.94 - 0.15 * pulse);
+            glow(cx, cy, 0.95, '#fffad6', Math.max(0, 1 - Math.abs(k - 0.36) * 9));
+            if (q < 1) return;
+            const land = Math.max(0, (k - 0.68) / 0.32) ** 2;
+            rankStar((cx - 0.27 * land) * T, (cy - 0.25 - Math.min(y, 0.68) * (1 - land)) * T, (0.2 + 0.22 * (1 - land)) * T);
+            if (ranks.length === 1) {
+              ctx.save(); ctx.globalAlpha = Math.min(1, (1 - k) * 6);
+              letter(R.unitName(u), Math.max(2.6, Math.min(R.W - 2.6, cx)) * T, (y < 2 ? cy + 1 : cy - 1.65) * T, Math.max(11, T * 0.46), '#ffea9a', '#281631');
+              ctx.restore();
+            }
+          });
+        });
+      }
+    },
+    golem({ x, y }) {
+      const cx = x + 0.5, cy = y + 0.5;
+      cue(0, 810, k => play.fx.push(() => {
+        ring(cx, cy, 1.45 - 0.85 * k, '#ffad42', k);
+        // The carved blocks are pieces of the actual Golem, locking together feet first.
+        const { dw, dh, left, top } = place('golem', x, y, 0.94), img = sprite('golem', dw, dh);
+        for (let i = 0; i < 9; i++) {
+          const col = i % 3, row = Math.floor(i / 3);
+          const q = Math.min(1, Math.max(0, k * 1.6 - (2 - row) * 0.3));
+          const sx = Math.floor(dw * col / 3), sy = Math.floor(dh * row / 3);
+          const w = Math.floor(dw * (col + 1) / 3) - sx, h = Math.floor(dh * (row + 1) / 3) - sy;
+          ctx.save(); ctx.globalAlpha = Math.min(1, q * 4);
+          ctx.translate((left + sx + w / 2) / dpr + (1 - q) * (col - 1) * T * 1.7,
+            (top + sy + h / 2) / dpr + T * ((1 - q) * 0.8 - Math.sin(q * Math.PI) * 0.9));
+          ctx.rotate((1 - q) * (i % 2 ? 2 : -2));
+          ctx.drawImage(img, sx, sy, w, h, -w / (2 * dpr), -h / (2 * dpr), w / dpr, h / dpr); ctx.restore();
+        }
+      }));
+      arrive('golem', x, y, 810, '#ffad42');
+      cue(810, 480, k => play.fx.push(() => {
+        for (const dx of [-0.42, 0.42]) glow(cx + dx, cy - 0.35, 0.42, '#ffcf54', Math.sin(Math.PI * k));
+      }));
+    },
+    paladin({ x, y, chapelId }) {
+      const chapel = find(chapelId), cx = x + 0.5, cy = y + 0.5;
+      cue(0, 360, k => play.fx.push(() => {
+        const px = chapel.x + 0.5 + (x - chapel.x) * k, py = chapel.y + 0.5 + (y - chapel.y) * k - Math.sin(Math.PI * k);
+        glow(px, py, 0.7, '#ffca49', 1); dot(px, py, 0.18, '#fffde0');
+      }));
+      cue(300, 940, k => play.fx.push(() => {
+        ring(cx, cy, 1.25, '#fff3a1', k);
+        const beam = ctx.createLinearGradient(0, (cy - 5) * T, 0, (cy + 0.4) * T);
+        beam.addColorStop(0, 'transparent'); beam.addColorStop(1, '#fff8bb');
+        ctx.save(); ctx.fillStyle = beam; ctx.globalAlpha = Math.sin(k * Math.PI);
+        for (const width of [1.35, 0.75, 0.32]) ctx.fillRect((cx - width / 2) * T, (cy - 5) * T, width * T, 5.4 * T);
+        ctx.fillStyle = '#fffbdc'; ctx.fillRect((cx - 0.85) * T, (cy - 1.15) * T, 1.7 * T, 0.12 * T); ctx.restore();
+      }));
+      arrive('paladin', x, y, 760, '#fff29d');
+    },
+    wake({ x, y }) {
+      const tree = play.view.trees.find(t => t.x === x && t.y === y);
+      cue(0, 700, k => {
+        pose(tree.id, { dx: 0.12 * Math.sin(30 * k), dy: -0.38 * k * k });
+        play.fx.push(() => {
+          for (let i = 0; i < 7; i++) {
+            const a = i * 2.4;
+            for (let j = 0; j < 10 * (1 - k); j++) dot(x + 0.5 + Math.cos(a) * j * 0.13, y + 0.78 - 0.4 * k + Math.sin(a) * j * 0.08 + Math.sin(j) * 0.07, 0.12, j % 3 ? '#75401d' : '#e8b161');
+          }
+        });
+      }, () => { play.view.trees = play.view.trees.filter(t => t !== tree); });
+      cue(560, 790, k => play.fx.push(() => {
+        for (let i = 0; i < 20; i++) {
+          const a = i * 2.4;
+          dot(x + 0.5 + 1.55 * Math.cos(a) * k, y + 0.3 + k * Math.sin(a) - 4 * k * (1 - k), 0.16 * (1 - k), i % 2 ? '#bfea49' : '#4cbc65');
+        }
+      }));
+      cue(700, 230, k => play.fx.push(() => stand('treant', x - 0.2 * (1 - k), y, 0.56 + 0.38 * k * k)));
+      arrive('treant', x, y, 930, '#a7ff74');
+    },
+    fuse({ x, y }) {
+      const parts = R.fuseGroup(play.view, x, y);
+      cue(0, 880, k => {
+        for (const u of parts) pose(u.id, { hide: true });
+        play.fx.push(() => {
+          ring(x + 0.5, y + 0.5, 1.65 - k, '#e39aff', k);
+          parts.forEach((u, i) => {
+            const a = i * Math.PI / 2 + k * 5, radius = Math.sin(k * Math.PI) * 0.95;
+            const px = u.x + (x - u.x) * k + Math.cos(a) * radius, py = u.y + (y - u.y) * k + Math.sin(a) * radius;
+            ctx.save(); ctx.translate((px + 0.5) * T, (py + 0.5) * T); ctx.rotate(k * 6);
+            ctx.scale(1 - k, 1 - k); ctx.translate(-(px + 0.5) * T, -(py + 0.5) * T);
+            stand(spriteOf(u), px, py, 0.94); ctx.restore();
+            glow(px + 0.5, py + 0.5, 0.65, '#cf6aff', k);
+            for (let j = 0; j < 4; j++) dot(px + 0.5 + 0.1 * j * Math.cos(a), py + 0.5 + 0.1 * j * Math.sin(a), 0.12 * k, '#fff1d2');
+          });
+        });
+      }, () => { play.view.units = play.view.units.filter(u => !parts.includes(u)); });
+      arrive('colossus', x, y, 880, '#d681ff');
+    },
+    bless(rituals) {
+      for (const { id, ground } of rituals) {
+        const r = find(id), cx = r.x + 0.5, cy = r.y + 0.5;
+        cue(0, 1100, k => play.fx.push(() => {
+          const pulse = Math.sin(Math.PI * k);
+          glow(cx, cy, 2.4, '#ffcb33', pulse * 0.8);
+          ring(cx, cy, 1.55 * Math.min(1, k * 2.5), '#fff6a3', k);
+          ctx.save(); ctx.globalAlpha = pulse ** 3;
+          const beam = ctx.createLinearGradient(0, (cy - 4) * T, 0, cy * T);
+          beam.addColorStop(0, 'transparent'); beam.addColorStop(1, '#fffcd7'); ctx.fillStyle = beam;
+          for (const dx of [-0.6, -0.28, 0, 0.28, 0.6]) {
+            const w = dx ? 0.09 : 0.32;
+            ctx.fillRect((cx + dx - w / 2) * T, (cy - 4) * T, w * T, 4 * T);
+          }
+          ctx.restore();
+        }));
+        cue(0, 480, () => {}, at => {
+          play.view.rituals = play.view.rituals.filter(e => e.id !== id);
+          for (const [x, y] of ground) {
+            const t = R.tile(play.view, x, y);
+            if (t.c) burst(at, x, y, '#fff6a3', 9);
+            t.c = 0; t.h = R.HOLY.turns;
+          }
+        });
+      }
+    },
+    lift({ x, y, before }) {
+      const dump = R.openDump(play.view), amount = before - R.tile(G, x, y).c;
+      const cx = x + 0.5, cy = y + 0.5, dx = dump.x - x, dy = dump.y - y;
+      cue(0, 270, k => play.fx.push(() => {
+        for (let i = 0; i < 6; i++) {
+          const a = i * Math.PI / 3;
+          for (let j = 0; j < 8 * k; j++) dot(cx + 0.08 * j * Math.cos(a), cy + 0.08 * j * Math.sin(a) + (j % 2) * 0.06, 0.1, '#ffb341');
+        }
+      }), () => { R.tile(play.view, x, y).c -= amount; });
+      burst(210, x, y, '#d49255');
+      const flight = 370 + Math.min(360, Math.hypot(dx, dy) * 32);
+      cue(250, flight, k => play.fx.push(() => {
+        for (let i = 0; i < 9; i++) {
+          const q = Math.max(0, Math.min(1, k * 1.28 - i * 0.035));
+          const px = cx + dx * q + Math.sin(i * 4) * 0.25, py = cy + dy * q - Math.min(cy, dump.y + 0.5, 1.7 + i * 0.1) * Math.sin(q * Math.PI);
+          const size = T * (0.18 + i % 3 * 0.09);
+          ctx.save(); ctx.translate(px * T, py * T); ctx.rotate(i + q * 4);
+          ctx.fillStyle = '#502d28'; ctx.fillRect(-size / 2, -size / 3, size, size);
+          ctx.drawImage(sprite('corrupt', 72, 72), i % 3 * 24, Math.floor(i / 3) * 24, 24, 24, -size / 2, -size / 2, size, size);
+          ctx.fillStyle = '#e493ff'; ctx.fillRect(-size / 2, -size / 2, size, size * 0.18); ctx.restore();
+        }
+      }), at => {
+        dump.pile += amount; dump.full = dump.pile === R.DUMP_CAP;
+        burst(at, dump.x, dump.y, '#f1a2ff', 14);
+        cue(at, 320, k => {
+          const pulse = Math.sin(k * Math.PI);
+          pose(`dump ${dump.x} ${dump.y}`, { dy: -0.25 * pulse });
+          play.fx.push(() => glow(cx + dx, cy + dy, 1.4, '#ea7bff', pulse * 0.8));
+        });
+      });
+    },
+    roots(drinks) {
+      for (const { id, x, y, stage } of drinks) {
+        const tree = find(id), dx = x - tree.x, dy = y - tree.y;
+        tree.stage = stage;
+        burst(730, tree.x, tree.y, '#b0ff81');
+        if (!sees(x, y)) continue; // elder roots can reach beyond the tree's sight
+        const point = q => [tree.x + 0.5 + dx * q - dy * 0.08 * Math.sin(9 * q), tree.y + 0.65 + dy * q + dx * 0.08 * Math.sin(9 * q)];
+        cue(0, 850, k => play.fx.push(() => {
+          ctx.save(); ctx.globalAlpha = Math.min(1, (1 - k) * 4);
+          for (let j = 0; j <= Math.min(1, k * 2.5) * 24; j++) {
+            const [px, py] = point(j / 24);
+            dot(px, py, 0.14, '#24744a'); dot(px, py - 0.04, 0.07, '#bfff89');
+          }
+          if (k > 0.4) {
+            const [px, py] = point((1 - k) / 0.6);
+            glow(px, py, 0.53, '#84ffae', 1); dot(px, py, 0.2, '#faffc6');
+          }
+          ctx.restore();
+        }));
+        cue(0, 350, () => {}, at => {
+          const tile = R.tile(play.view, x, y);
+          if (--tile.c === 0) cue(at, 580, k => play.fx.push(() => {
+            const size = Math.sin(k * Math.PI);
+            for (let i = 0; i < 3; i++) {
+              const px = x + 0.25 + i * 0.25, py = y + (i % 2 ? 0.68 : 0.31);
+              for (const a of [0, 1.57, 3.14, 4.71]) dot(px + 0.1 * size * Math.cos(a), py + 0.1 * size * Math.sin(a), 0.14 * size, '#fff2ff');
+              dot(px, py, 0.12 * size, '#ffbc40');
+            }
+          }));
+        });
+      }
+    },
+    raise({ x, y }) {
+      const unit = G.units.find(u => u.x === x && u.y === y), name = spriteOf(unit);
+      const cx = x + 0.5, cy = y + 0.55;
+      cue(0, 980, k => play.fx.push(() => {
+        glow(cx, cy, 1.6, '#ba54ff', Math.sin(Math.PI * k));
+        ring(cx, cy, 0.95 - k * 0.45, '#efb3ff', k);
+        for (let i = 0; i < 18; i++) {
+          const a = i * 2.4 + 7 * k, r = (1 - k) * (0.95 + 0.3 * Math.sin(i));
+          dot(cx + r * Math.cos(a), cy + r * Math.sin(a), 0.12, i % 2 ? '#efb3ff' : '#913ee6');
+        }
+        const { dw, dh, left, top } = place(name, x, y, 0.94), img = sprite(name, dw, dh);
+        for (let i = 0; i < 5; i++) {
+          const q = Math.max(0, Math.min(1, k * 2.4 - 0.35 - (4 - i) * 0.2));
+          const row = Math.floor(dh * i / 5), height = Math.floor(dh * (i + 1) / 5) - row;
+          ctx.save(); ctx.globalAlpha = q;
+          ctx.drawImage(img, 0, row, dw, height, left / dpr + (i % 2 ? 1 : -1) * (1 - q) * T, (top + row) / dpr + (1 - q) * T * 0.6, dw / dpr, height / dpr);
+          ctx.restore();
+        }
+        if (k > 0.82) for (const dx of [-0.07, 0.07]) dot(cx + dx, y + 0.15, 0.07, '#85ffdc');
+      }));
+      cue(0, 440, () => {}, () => { R.tile(play.view, x, y).c = 0; });
+    },
     duel,
     walk({ id, path }) {
       const u = find(id);
@@ -1398,6 +1771,11 @@
       const gap = Math.min(110, 700 / hits.length);
       hits.forEach((hit, i) => attack(i * gap, hit));
     },
+    depleted(ids) {
+      const first = find(ids[0]);
+      show(first.x, first.y);
+      for (const id of ids) collapse(0, find(id), true);
+    },
     demons(acts) {
       let walked = 0;
       for (const a of acts) {
@@ -1411,7 +1789,10 @@
       }
       const hits = acts.filter(a => a.to !== undefined);
       let at = walked;
-      hits.forEach((hit, i) => { at = duel(hit, at, hits.length > 1 ? `${i + 1}/${hits.length}` : ''); });
+      hits.forEach((hit, i) => {
+        at = duel(hit, at, hits.length > 1 ? `${i + 1}/${hits.length}` : '');
+        if (hit.destroyed) at += 110 + COLLAPSE; // let the map show the wreck before the next popup
+      });
     },
     eruption(b) {
       const dump = play.view.dumps.find(d => d.x === b.x && d.y === b.y), cx = b.x + 0.5, cy = b.y + 0.5;
