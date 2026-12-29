@@ -26,7 +26,9 @@
     map: R.MAPS[Math.floor(Math.random() * R.MAPS.length)], fog: true };
   const canvas = $('board');
   const ctx = canvas.getContext('2d');
-  let T = 32;                   // tile size in CSS pixels
+  const T = 72;                 // drawing units per tile, independent of camera zoom
+  const camera = { x: 0, y: 0, size: 0 };
+  const mini = $('mini').getContext('2d');
   let dpr = 1;
   let play = null;              // the turn being played back, if any
   let flash = false;            // draw sprites white
@@ -76,9 +78,12 @@
   function startGame(faction) {
     G = R.newGame(faction, undefined, ui.map);
     G.fog = ui.fog;
+    ui.lens = false;
     ui.sel = [R.capital(G).x, R.capital(G).y];
     close(); ui.toast = ''; ui.passed.clear(); ui.guard.clear(); ui.news = [];
     $('sFoodWrap').hidden = faction === 'undead'; // the dead don't eat
+    $('factionName').textContent = R.FACTIONS[faction].name;
+    camera.size = 0;
     $('start').hidden = true; $('end').hidden = true; $('game').hidden = false;
     const st = FACTION_STYLE[faction];
     $('legend').innerHTML = [
@@ -131,6 +136,7 @@
   function canAct(u) { return !u.moved || foes(u).length > 0; }
   function order(u) {
     ui.mode = 'move'; ui.unitId = u.id; ui.sel = [u.x, u.y];
+    show(u.x, u.y);
     const n = R.unitName(u), hit = foes(u).length;
     toast(u.moved ? `Tap a red demon to attack with the ${n}. Left alone, it strikes when the turn ends.` : hit ? `Tap a red demon to attack, or a blue tile to move the ${n} first.` : `Pick a highlighted tile to move the ${n}.`);
   }
@@ -143,7 +149,12 @@
     toast(r.slain ? `The ${name} slew the ${foe}.` : `The ${name} hit the ${foe} for ${r.dmg}. ${G.units.some(e => foes(e).includes(d)) ? `Order another troop onto it now for +${R.pressBonus(d)} damage.` : ''}`);
     if (board) playBack([{ kind: 'duel', what: { by: u.id, to: d.id, dmg: r.dmg }, board }]); else finish();
   }
-  function toast(msg, bad) { ui.toast = msg; ui.toastBad = !!bad; }
+  let toastTimer;
+  function toast(msg, bad) {
+    clearTimeout(toastTimer);
+    ui.toast = msg; ui.toastBad = !!bad;
+    if (msg && !openTask()) toastTimer = setTimeout(() => { ui.toast = ''; $('toast').textContent = ''; }, 5000);
+  }
 
   function handleTile(x, y, touch) {
     if (!G || G.over) return;
@@ -266,12 +277,12 @@
     close(); list[0].go();
     if (list.length === 1) ui.armed = performance.now();
     render();
-    if (list[0].at) show(...list[0].at);
+    if (list[0].at && ui.mode !== 'move') show(...list[0].at);
   }
-  function show(x, y) { // scroll until the tile can be seen above the dock
-    const r = canvas.getBoundingClientRect(), k = r.width / R.W, top = r.top + y * k, dock = $('dock');
-    const floor = getComputedStyle(dock).position === 'fixed' ? dock.getBoundingClientRect().top : window.innerHeight;
-    if (top < 0 || top + k > floor) window.scrollBy({ top: top + k / 2 - floor / 2, behavior: calm.matches ? 'auto' : 'smooth' });
+  function show(x, y) {
+    camera.x = x + 0.5;
+    camera.y = y + 0.5;
+    if (!play && ui.vis) draw();
   }
   // ---------- placement preview ----------
   const BADGE = { lodge: 'corruption in reach', mine: 'crystals a turn', chapel: 'tiles ready for a ritual', tower: 'buildings in range', spire: 'buildings in range', seedhouse: 'tiles ready to plant', circle: 'elder trees in reach', moonwell: 'Treants it would newly heal', ossuary: 'corruption in reach', scriptorium: 'crystals from Skeletons in reach' };
@@ -480,6 +491,7 @@
   function renderDock() {
     const open = openTask(), list = todo(), after = list.filter(t => t.id !== open), up = after[0], box = $('choices');
     box.innerHTML = '';
+    $('guard').hidden = true;
     if (ui.menu === 'build') for (const type of R.FACTIONS[G.faction].buildings) {
       const d = R.BUILDINGS[type], short = R.shortOf(G, d.cost), at = buildSpot(type);
       box.appendChild(choice(type, d.name, short || (at ? R.costText(G, d.cost) : { mountain: 'No free mountain in your land', forest: 'No free forest in your land', plains: 'No free plains in your land', dump: 'No free tile beside a dump', roots: 'No free tile by water or trees' }[d.req] || 'No free tile in your land'), () => startBuild(type), !at));
@@ -499,10 +511,20 @@
         const twin = foes(u).some(e => e !== d && e.type === d.type); // name the tile when two of a kind are in reach
         box.appendChild(choice(d.type, `Attack ${R.DEMONS[d.type].name}${twin ? ` at ${d.x + 1},${d.y + 1}` : ''}`, dmg >= d.hp ? `<b class="kill">Slays it</b> (${dmg} damage${more})` : `${dmg} damage${more}, leaves ${d.hp - dmg} of ${R.DEMONS[d.type].hp} health`, () => attackWith(u, d)));
       }
-      if (!u.moved && !ui.guard.has(u.id)) box.appendChild(choice(spriteOf(u), 'Stand guard', `Stays here and won't ask again until a demon is within ${ALERT} tiles`, () => { ui.guard.add(u.id); if (threatened(u)) ui.passed.add(`unit ${u.id}`); close(); toast(`The ${R.unitName(u)} stands guard.`); render(); }));
+      if (!u.moved && !ui.guard.has(u.id)) {
+        $('guard').hidden = false;
+        $('guard').title = `Stays here until a demon is within ${ALERT} tiles`;
+        $('guard').onclick = () => {
+          ui.guard.add(u.id);
+          if (threatened(u)) ui.passed.add(`unit ${u.id}`);
+          close(); toast(`The ${R.unitName(u)} stands guard.`); render();
+        };
+      }
     }
     box.hidden = !box.children.length;
-    $('toast').textContent = ui.toast || (up ? 'You can still act this turn.' : 'Nothing left to do this turn.');
+    $('cancel').hidden = !open;
+    $('action').hidden = !!open;
+    $('toast').textContent = ui.menu || (ui.mode === 'move' && !box.hidden) ? '' : ui.toast;
     $('toast').className = ui.toastBad ? 'bad' : '';
     $('next').classList.toggle('done', !up);
     $('nextLabel').textContent = up ? up.label : 'End turn';
@@ -529,20 +551,63 @@
   }
 
   function tileUnder(e) {
-    const r = canvas.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / (r.width / R.W)), y = Math.floor((e.clientY - r.top) / (r.height / R.H));
+    const x = Math.floor((e.offsetX - camera.left) / camera.size), y = Math.floor((e.offsetY - camera.top) / camera.size);
     return x >= 0 && y >= 0 && x < R.W && y < R.H ? [x, y] : null;
   }
-  let touching = false;
-  canvas.addEventListener('pointerdown', e => { touching = e.pointerType !== 'mouse'; });
-  canvas.addEventListener('click', e => { const at = tileUnder(e); if (at) handleTile(...at, touching); });
+  function zoom(factor, x = camera.width / 2, y = camera.height / 2) {
+    if (play) return;
+    const old = camera.size;
+    camera.size = Math.max(18, Math.min(144, old * factor));
+    camera.x += (x - camera.width / 2) * (1 / old - 1 / camera.size);
+    camera.y += (y - camera.height / 2) * (1 / old - 1 / camera.size);
+    draw();
+  }
+  $('zoomIn').onclick = () => zoom(1.25);
+  $('zoomOut').onclick = () => zoom(0.8);
+  $('center').onclick = () => show(...ui.sel);
+  $('mini').onclick = e => {
+    const s = $('mini').clientWidth - 14;
+    show((e.offsetX - 7) / s * R.W - 0.5, (e.offsetY - 7) / s * R.H - 0.5);
+  };
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY);
+  }, { passive: false });
+  const pointers = new Map();
+  let origin, dragged = false;
+  canvas.onpointerdown = e => {
+    if (play || e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, e); origin = e; dragged = pointers.size > 1;
+  };
+  canvas.onlostpointercapture = e => pointers.delete(e.pointerId);
+  canvas.onclick = e => {
+    const at = tileUnder(e);
+    if (!dragged && at) handleTile(...at, origin?.pointerType !== 'mouse');
+  };
   canvas.addEventListener('pointermove', e => { // pointing at a spot previews the building there
+    const prev = pointers.get(e.pointerId);
+    if (prev) {
+      pointers.set(e.pointerId, e);
+      if (play || (!dragged && Math.hypot(e.x - origin.x, e.y - origin.y) < 5)) return;
+      dragged = true;
+      if (pointers.size === 2) {
+        const other = [...pointers.values()].find(p => p.pointerId !== e.pointerId);
+        const distance = p => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
+        zoom(distance(e) / distance(prev), (e.x + other.x) / 2, (e.y + other.y) / 2);
+      } else {
+        camera.x -= (e.x - prev.x) / camera.size;
+        camera.y -= (e.y - prev.y) / camera.size;
+        draw();
+      }
+      return;
+    }
     if (e.pointerType !== 'mouse' || !G || play || ui.mode !== 'build') return;
     const at = tileUnder(e);
     if (!at || !ui.spots.has(R.idx(...at)) || R.idx(...at) === R.idx(...ui.sel)) return;
     ui.sel = at; render();
   });
   document.addEventListener('keydown', e => {
-    if (!G || $('game').hidden) return;
+    if (!G || $('game').hidden || $('info').open) return;
     if (play) { // any key the game uses skips to the end of the turn
       if (/^(Enter| |e|E|n|N|d|D|Escape|Arrow.*)$/.test(e.key)) { e.preventDefault(); settle(); }
       return;
@@ -552,9 +617,10 @@
     if (moves[e.key]) {
       e.preventDefault();
       canvas.focus({ preventScroll: true }); // so Enter picks the tile, not the button pressed last
+      if (ui.menu) close();
       const [x, y] = ui.sel || [0, 0];
       ui.sel = [Math.max(0, Math.min(R.W - 1, x + moves[e.key][0])), Math.max(0, Math.min(R.H - 1, y + moves[e.key][1]))];
-      render();
+      render(); show(...ui.sel);
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (ui.sel) handleTile(ui.sel[0], ui.sel[1]);
@@ -572,7 +638,25 @@
   $('endTurn').onclick = endTurn;
   $('next').onclick = next;
   $('lens').onclick = toggleLens;
-  $('again').onclick = () => { $('end').hidden = true; $('start').hidden = false; G = null; renderMapbar(); };
+  $('cancel').onclick = () => { close(); toast(''); render(); };
+  $('sSiegeWrap').onclick = () => {
+    close(); ui.sel = [R.CENTER, R.CENTER]; toast(siegeLine()); render(); show(...ui.sel);
+  };
+  for (const [id, section] of Object.entries({ inspect: 'tileInfo', action: 'tileInfo', powers: 'abilities', help: 'guide', stores: 'income', reset: 'resetInfo' })) {
+    $(id).onclick = () => {
+      if (G.over) return;
+      if (id === 'reset') $('resetText').textContent = `${R.FACTIONS[G.faction].name} · Map ${G.map} · Turn ${G.turn}. Restarting or choosing a new game will discard your progress.`;
+      for (const box of $('info').querySelectorAll('.box')) box.hidden = box.id !== section;
+      $('info').showModal(); $('info').scrollTop = 0;
+    };
+  }
+  $('dismiss').onclick = $('resume').onclick = () => $('info').close();
+  $('restart').onclick = () => { $('info').close(); startGame(G.faction); };
+  $('info').onclose = () => { if (ui.peek) { ui.peek = null; draw(); } };
+  $('again').onclick = $('reselect').onclick = () => {
+    $('info').close(); $('game').hidden = true; $('end').hidden = true; $('start').hidden = false;
+    G = null; renderMapbar(); window.scrollTo(0, 0);
+  };
   window.addEventListener('resize', () => { if (G) { resize(); if (play) draw(); else render(); } });
 
   // ---------- panel ----------
@@ -581,7 +665,7 @@
     b.className = 'act' + (opts.on ? ' on' : '');
     b.innerHTML = `${label}${sub ? `<small>${sub}</small>` : ''}`;
     if (opts.disabled) b.disabled = true;
-    b.onclick = onClick;
+    b.onclick = () => { $('info').close(); onClick(); };
     return b;
   }
   function renderPower() {
@@ -633,9 +717,13 @@
   function renderTile() {
     const box = $('tileInfo');
     box.innerHTML = '';
+    ui.peek = null;
+    $('action').textContent = 'Details';
     if (!ui.sel) { box.innerHTML = '<p>Tap a tile.</p>'; return; }
     const [x, y] = ui.sel, i = R.idx(x, y);
     if (G.fog && !G.seen[i]) {
+      $('portrait').textContent = '?';
+      $('summary').innerHTML = `<span class="cap">Tile ${x + 1}, ${y + 1}</span><strong>Unexplored</strong>`;
       box.innerHTML = `<h3>Unexplored · ${x + 1},${y + 1}</h3><p>No one has seen this land yet. Build nearby or send a troop to scout it.</p>`;
       return;
     }
@@ -644,18 +732,56 @@
     let e = R.entityAt(G, x, y);
     if (e && !inSight && G.demons.includes(e)) e = null;
     const terrain = cap(t.t);
-    let html = `<h3>${terrain} · ${x + 1},${y + 1}</h3>`;
+    const unit = G.units.includes(e), enemy = G.demons.includes(e), building = G.buildings.includes(e);
+    const name = unit ? R.unitName(e) : enemy ? R.DEMONS[e.type].name : building ? R.BUILDINGS[e.type].name
+      : e?.stage ? ['', 'Sapling', 'Young tree', 'Elder tree'][e.stage] : e ? 'Ritual'
+      : R.isDump(G, x, y) ? 'Dump' : R.isScar(x, y) ? 'The Scar' : terrain;
+    const pic = e?.stage ? `tree${e.stage}` : e ? spriteOf(e) || 'ritual' : R.isDump(G, x, y) ? 'dump' : R.isScar(x, y) ? 'scar' : t.t;
+    const max = unit ? R.maxHp(e) : enemy ? R.DEMONS[e.type].hp : building ? R.BUILDINGS[e.type].hp : e?.stage ? R.TREE.hp[e.stage] : R.RITUAL.hp;
+    const stats = unit ? ` · ${R.attackOf(G, e)} dmg · Range ${R.UNITS[e.type].range}` : enemy ? ` · ${R.DEMONS[e.type].atk} damage` : '';
+    const status = !inSight ? 'Out of sight' : e?.fire ? 'On fire' : unit && ui.guard.has(e.id) ? 'On guard' : t.h ? 'Holy ground' : terrain;
+    $('portrait').innerHTML = icon(pic, 70);
+    $('summary').innerHTML = `<span class="cap">${status} · ${x + 1}, ${y + 1}</span><strong>${name}</strong>` +
+      (e ? `<meter value="${e.hp}" max="${max}"></meter>${e.hp}/${max} HP${stats}` : t.c ? `Corruption ${t.c}/5` : t.t === 'water' ? 'Fresh water' : 'Clean land');
+    let html = `<div class="profile">${icon(pic, 68)}<div><span class="cap">${terrain} · ${x + 1}, ${y + 1}</span><h3>${name}</h3>${e ? `<meter aria-label="Health" value="${e.hp}" max="${max}"></meter>` : ''}</div></div>`;
+    if (e) {
+      html += `<div class="attributes"><span><b>${e.hp}/${max}</b>Health</span>`;
+      if (unit || enemy) html += `<span><b>${unit ? R.attackOf(G, e) : R.DEMONS[e.type].atk}</b>Damage</span>`;
+      if (unit) html += `<span><b>${R.UNITS[e.type].range}</b>Range</span>`;
+      if (enemy) html += `<span><b>${R.DEMONS[e.type].shards}</b>Shards</span>`;
+      if (building && R.BUILDINGS[e.type].reserve) html += `<span><b>${e.left}</b>${cap(Object.keys(R.BUILDINGS[e.type].prod)[0])} left</span>`;
+      html += '</div>';
+    }
     if (!inSight) html += '<p>Out of sight. This is how the land looked when you last saw it.</p>';
     if (t.t !== 'water') html += `<p>${R.isDump(G, x, y) ? (d => `${d.full ? 'A full dump' : 'The open dump'}: ${d.pile}${d.full ? '' : ` of ${R.DUMP_CAP}`} corruption packed here, strength ${R.dumpStrength(d)}. ${d.pile ? `Erupts ${d.erupt === 1 ? 'next turn' : `in ${d.erupt} turns`}, then every ${R.eruptEvery(d)} turns.` : ''}${d.full ? ' Each demon it releases drains it, and it disappears once empty.' : ''}`)(R.dumpAt(G, x, y)) : t.c ? `${corruptionWord(t.c)} corruption, strength ${t.c} of 5. It can spawn ${t.c >= 5 ? 'Horrors' : t.c >= 3 ? 'Fiends' : 'Imps'}.` : 'Clean land.'}</p>`;
     if (t.h > 0) html += `<p><b style="color:var(--gold)">Holy ground.</b> Troops here deal ${R.HOLY.atk} more damage, a sworn Paladin ${R.UNITS.paladin.holyAtk}, and demons lose ${R.HOLY.burn} health a turn. ${t.h < R.HOLY.turns ? `It fades in ${t.h} turn${t.h === 1 ? '' : 's'} unless a linked Chapel stands within ${R.HOLY.keep} tiles.` : ''}</p>`;
     if (ui.lens && t.t !== 'water') html += lensLine(x, y);
     if (R.isScar(x, y)) html += `<p>Part of the Scar, where the Demon Lord fell. ${siegeLine()}</p>`;
     if (e) {
-      if (G.buildings.includes(e)) { const d = R.BUILDINGS[e.type]; html += `<p><b>${d.name}</b> · ${Math.max(0, e.hp)}/${d.hp} health.${d.reserve ? ` ${e.left} ${Object.keys(d.prod)[0]} left.` : ''}${e.type === 'chapel' ? (R.chapelLinks(G).has(e) ? ' Linked to your Keep.' : ' <b style="color:var(--bad)">Cut off from your Keep.</b>') : ''} ${d.desc}</p>`; }
-      else if (G.units.includes(e)) { const d = R.UNITS[e.type]; html += `<p><b>${R.unitName(e)}</b> · ${e.hp}/${R.maxHp(e)} health, ${R.attackOf(G, e)} damage, range ${d.range}.${e.type === 'colossus' ? ` Carries <b>${e.carry}</b> corruption, and all of it spills here if it falls. Demons beside it strike it first.` : e.carry ? ` Carries <b>${e.carry}</b> corruption: ${e.carry} crystal${e.carry === 1 ? '' : 's'} if laid to rest, spilled here if it falls.` : ''}${e.type === 'golem' ? ' Takes the blast for every building and troop beside a dump it touches. It never heals.' : ''}${e.type === 'paladin' ? (R.isSworn(G, e) ? ` Deals ${R.UNITS.paladin.holyAtk} more damage on holy ground while his Chapel at ${(c => `${c.x + 1},${c.y + 1}`)(G.buildings.find(b => b.id === e.chapelId))} stands.` : ' <b style="color:var(--bad)">His Chapel has fallen.</b> Holy ground no longer gives him strength.') : ''} ${rankLine(e)} ${e.struck ? 'Already attacked this turn.' : e.moved ? `Already moved this turn${foes(e).length ? ', but can still attack' : ''}.` : ui.guard.has(e.id) ? 'Standing guard until you move it.' : 'Ready to move.'}${e.fire ? ` <b style="color:var(--bad)">On fire.</b> It loses ${R.FIRE.treant} health a turn until it is within ${R.BUILDINGS.moonwell.reach} tiles of a Moonwell or touches water.` : ''}${d.cantHurt ? ` Can\'t hurt ${R.DEMONS[d.cantHurt].name}s.` : ''}${d.move ? ` Walks ${d.move} tile a turn.` : ''}</p>`; }
-      else if (G.demons.includes(e)) { const d = R.DEMONS[e.type]; html += `<p><b>${d.name}</b> · ${e.hp}/${d.hp} health, ${d.atk} damage. Leaves ${d.shards} crystal shard${d.shards === 1 ? '' : 's'} when slain.${R.pressBonus(e) ? ` <b class="kill">The next troop you order onto it this turn deals ${R.pressBonus(e)} more damage.</b>` : ''}</p>`; }
-      else if (G.trees.includes(e)) { html += `<p><b>${['', 'Sapling', 'Young tree', 'Elder tree'][e.stage]}</b> · ${e.hp}/${R.TREE.hp[e.stage]} health. ${e.fire ? `<b style="color:var(--bad)">On fire.</b> It loses ${R.FIRE.damage} health a turn until it dies, and may set trees touching it alight.` : e.stage === 1 ? `Starts drinking in ${R.TREE.grow[1] - e.age} turn${R.TREE.grow[1] - e.age === 1 ? '' : 's'}.` : e.stage === 2 ? 'Drinks 1 corruption a turn from the tiles next to it.' : 'Drinks 2 corruption a turn from up to 2 tiles away, and seeds a sapling toward the corruption every 4 turns.'}</p>`; }
-      else if (G.rituals.includes(e)) { html += `<p><b>Ritual</b> · ${e.left} turn${e.left === 1 ? '' : 's'} left, priests ${e.hp}/${R.RITUAL.hp}.</p>`; }
+      if (building) {
+        if (e.type === 'chapel') html += R.chapelLinks(G).has(e) ? '<p>Linked to your Keep.</p>' : '<p style="color:var(--bad)">Cut off from your Keep.</p>';
+        html += `<p>${R.BUILDINGS[e.type].desc}</p>`;
+      } else if (unit) {
+        const d = R.UNITS[e.type], rank = rankLine(e);
+        html += `<p><b>${e.struck ? 'Already attacked this turn.' : e.moved ? `Already moved this turn${foes(e).length ? ', but can still attack' : ''}.` : ui.guard.has(e.id) ? 'Standing guard until you move it.' : 'Ready to move.'}</b></p>`;
+        if (e.fire) html += `<p style="color:var(--bad)">On fire. Loses ${R.FIRE.treant} health a turn until within ${R.BUILDINGS.moonwell.reach} tiles of a Moonwell or touching water.</p>`;
+        if (e.type === 'colossus') html += `<p>Carries <b>${e.carry}</b> corruption, and all of it spills here if it falls. Demons beside it strike it first.</p>`;
+        else if (e.carry) html += `<p>Carries <b>${e.carry}</b> corruption: ${e.carry} crystal${e.carry === 1 ? '' : 's'} if laid to rest, spilled here if it falls.</p>`;
+        if (e.type === 'golem') html += '<p>Takes the blast for every building and troop beside a dump it touches. It never heals.</p>';
+        if (e.type === 'paladin') {
+          const chapel = G.buildings.find(b => b.id === e.chapelId);
+          html += R.isSworn(G, e) ? `<p>Deals ${d.holyAtk} more damage on holy ground while his Chapel at ${chapel.x + 1},${chapel.y + 1} stands.</p>` : '<p><b style="color:var(--bad)">His Chapel has fallen.</b> Holy ground no longer gives him strength.</p>';
+        }
+        if (d.cantHurt) html += `<p>Can't hurt ${R.DEMONS[d.cantHurt].name}s.</p>`;
+        if (d.move) html += `<p>Walks ${d.move} tile a turn.</p>`;
+        if (rank) html += `<span class="cap">${R.RANKS[e.type] || (e.type === 'skeleton' && !R.isKnight(e)) ? 'Promotion' : 'Trait'}</span><p>${rank}</p>`;
+      } else if (enemy) {
+        if (R.pressBonus(e)) html += `<p><b class="kill">The next troop you order onto it this turn deals ${R.pressBonus(e)} more damage.</b></p>`;
+      } else if (G.trees.includes(e)) {
+        html += `<p>${e.fire ? `<b style="color:var(--bad)">On fire.</b> It loses ${R.FIRE.damage} health a turn until it dies, and may set trees touching it alight.` : e.stage === 1 ? `Starts drinking in ${R.TREE.grow[1] - e.age} turn${R.TREE.grow[1] - e.age === 1 ? '' : 's'}.` : e.stage === 2 ? 'Drinks 1 corruption a turn from the tiles next to it.' : 'Drinks 2 corruption a turn from up to 2 tiles away, and seeds a sapling toward the corruption every 4 turns.'}</p>`;
+      } else if (G.rituals.includes(e)) {
+        html += `<p>Protect the priests for ${e.left} more turn${e.left === 1 ? '' : 's'}.</p>`;
+      }
     }
     box.innerHTML = html;
     const acts = document.createElement('div'); acts.className = 'acts';
@@ -664,10 +790,9 @@
         const d = R.UNITS[type], p = R.recruitProblem(G, e.id, type);
         const verb = { golem: 'Carve a', paladin: 'Swear in a' }[type] || 'Train';
         const extra = { golem: ', takes dump blasts for buildings, never heals', paladin: `, ${d.atk + d.holyAtk} on holy ground while this Chapel stands` }[type] || '';
-        acts.appendChild(button(`${verb} ${d.name}`, `${R.costText(G, d.cost)} · ${d.hp} health, ${d.atk} damage${extra}, range ${d.range}${p ? ` · ${p}` : ''}`, () => train(e, type), { disabled: !!p }));
+        acts.appendChild(button(`${icon(type, 36)}${verb} ${d.name}`, `${R.costText(G, d.cost)} · ${d.hp} health, ${d.atk} damage${extra}, range ${d.range}${p ? ` · ${p}` : ''}`, () => train(e, type), { disabled: !!p }));
       }
     }
-    ui.peek = null;
     if (!e && t.t !== 'water' && !R.isDump(G, x, y) && ui.mode !== 'build') { // the dock already offers the one being placed
       const anyBuildable = R.FACTIONS[G.faction].buildings.some(b => !R.buildProblem(G, b, x, y) || /^Needs/.test(R.buildProblem(G, b, x, y) || ''));
       if (anyBuildable) {
@@ -677,7 +802,7 @@
           if (p && /^Must /.test(p)) continue; // wrong terrain for this building
           const why = p && !d.desc.includes(p) ? ` · ${p}` : '';
           const spot = !p || /^Needs/.test(p) ? spotOf(s, type, x, y) : null;
-          const b = button(`Build ${d.name}`, `${R.costText(G, d.cost)} · ${d.desc}${why}${spot ? `<span class="gives">Here: ${spot.html}</span>` : ''}`, () => build(type, x, y), { disabled: !!p });
+          const b = button(`${icon(type, 36)}Build ${d.name}`, `${R.costText(G, d.cost)} · ${d.desc}${why}${spot ? `<span class="gives">Here: ${spot.html}</span>` : ''}`, () => build(type, x, y), { disabled: !!p });
           if (spot) {
             b.onpointerenter = e => { if (e.pointerType === 'mouse' && !play) { ui.peek = { type, x, y, p: spot }; draw(); } };
             b.onpointerleave = () => { if (ui.peek) { ui.peek = null; draw(); } };
@@ -689,7 +814,11 @@
         if (p) box.insertAdjacentHTML('beforeend', `<p>Can't build here: ${p.charAt(0).toLowerCase() + p.slice(1)}.</p>`);
       }
     }
-    if (acts.children.length) box.appendChild(acts);
+    if (acts.children.length) {
+      $('action').textContent = building ? 'Recruit' : 'Build';
+      box.insertAdjacentHTML('beforeend', `<span class="cap">${building ? 'Recruitment' : 'Construction'}</span>`);
+      box.appendChild(acts);
+    }
   }
   // How a troop earns its step up, or what the step gave it.
   function rankLine(u) {
@@ -714,12 +843,14 @@
   function renderTop() {
     $('sTurn').textContent = G.turn;
     const gain = R.income(G);
+    $('income').innerHTML = '<h3>Resources</h3>';
     for (const [k, id] of [['c', 'sC'], ['stone', 'sStone'], ['wood', 'sWood'], ['food', 'sFood']]) {
       const dry = G.buildings.some(b => R.BUILDINGS[b.type].prod?.[k] && turnsLeft(b) <= SOON);
       $(id).textContent = G.res[k];
       $(`${id}In`).textContent = `+${gain[k]}`;
       $(`${id}In`).className = `gain${dry ? ' dry' : gain[k] ? '' : ' none'}`;
       $(id).parentElement.title = `+${gain[k]} when you end the turn${k === 'c' ? ', plus shards from slain demons' : ''}${dry ? '. A building that brings this in is about to run out' : ''}`;
+      if (!$(id).parentElement.hidden) $('income').insertAdjacentHTML('beforeend', `<p><b>${k === 'c' ? 'Crystals' : cap(k)} · ${G.res[k]}</b><br>${$(id).parentElement.title}</p>`);
     }
     $('sScar').textContent = R.scarRemaining(G);
     const n = R.turnsToSurge(G), g = G.siege;
@@ -735,13 +866,53 @@
 
   // ---------- drawing ----------
   function resize() {
-    const w = Math.min(canvas.parentElement.clientWidth - 16, 760);
-    T = Math.max(14, Math.floor(w / R.W));
-    dpr = window.devicePixelRatio || 1;
+    camera.width = canvas.clientWidth; camera.height = canvas.clientHeight;
+    if (!camera.size || (camera.width < 680) !== camera.narrow) {
+      camera.narrow = camera.width < 680;
+      camera.size = camera.width < 680 ? 56 : Math.max(48, Math.min(96, camera.width / 13, camera.height / 9.6));
+      camera.x = ui.sel[0] + 0.5; camera.y = ui.sel[1] + 0.5;
+    }
+    dpr = Math.min(2, window.devicePixelRatio || 1);
     scaled.clear();
-    canvas.width = T * R.W * dpr; canvas.height = T * R.H * dpr;
-    canvas.style.width = `${T * R.W}px`;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    canvas.width = camera.width * dpr; canvas.height = camera.height * dpr;
+  }
+  const canvasMap = document.createElement('canvas');
+  canvasMap.width = canvasMap.height = 200;
+  function renderMini() {
+    const m = canvasMap.getContext('2d');
+    const colors = { plains: '#a0ae56', mountain: '#958e8e', forest: '#326546', water: '#488aa8' };
+    m.fillStyle = '#101827'; m.fillRect(0, 0, 200, 200);
+    G.tiles.forEach((t, i) => {
+      const seen = !G.fog || G.seen[i], visible = !G.fog || ui.vis[i];
+      m.fillStyle = !seen ? '#101827' : (visible ? t.c : G.mem[i]) ? '#923b68' : colors[t.t];
+      m.globalAlpha = visible || !seen ? 1 : 0.55;
+      m.fillRect(i % R.W * 10, Math.floor(i / R.W) * 10, 10, 10);
+    });
+    m.globalAlpha = 1;
+    for (const group of [G.buildings, G.units, G.demons]) {
+      m.fillStyle = group === G.demons ? '#ff554f' : group === G.units ? '#89e6ff' : '#ffdd94';
+      for (const e of group) if (!G.fog || ui.vis[R.idx(e.x, e.y)]) m.fillRect(e.x * 10 + 1, e.y * 10 + 1, 8, 8);
+    }
+  }
+  function drawMap() {
+    const { width, height, size } = camera;
+    // Leave room to drag edge tiles clear of the floating controls.
+    const limit = (c, n, span, margin) => {
+      const pad = Math.max(0.5, Math.min(n / 2, (span / 2 - margin) / size));
+      return Math.max(pad, Math.min(n - pad, c));
+    };
+    camera.x = limit(camera.x, R.W, width, 86);
+    camera.y = limit(camera.y, R.H, height, 220 + size / 2);
+    camera.left = Math.round(width / 2 - camera.x * size);
+    camera.top = Math.round(height / 2 - camera.y * size);
+    const scale = size * dpr / T;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale, 0, 0, scale, camera.left * dpr, camera.top * dpr);
+    mini.drawImage(canvasMap, 0, 0);
+    mini.strokeStyle = '#fff'; mini.lineWidth = 3;
+    const left = Math.max(1.5, -camera.left / size * 10), top = Math.max(1.5, -camera.top / size * 10);
+    mini.strokeRect(left, top, Math.min(198.5, (width - camera.left) / size * 10) - left, Math.min(198.5, (height - camera.top) / size * 10) - top);
   }
   function targetsFor() {
     const out = new Set();
@@ -784,21 +955,130 @@
     const dw = Math.max(1, Math.round(w * k)), dh = Math.max(1, Math.round(h * k));
     return { dw, dh, left: Math.round((x + 0.5) * T * dpr - dw / 2), top: Math.max(0, Math.round((y + foot) * T * dpr - dh)) };
   }
-  function stand(name, x, y, foot = 0.98, breath) { // a sprite standing on its tile; tall ones reach above it
+  function stand(name, x, y, foot = 0.98, idleId) { // a sprite standing on its tile; tall ones reach above it
     const { left, top, dw, dh } = place(name, x, y, foot);
-    const img = sprite(name, dw, dh, flash);
-    if (!breath) ctx.drawImage(img, left / dpr, top / dpr, dw / dpr, dh / dpr);
-    else if (FLIES.has(name)) ctx.drawImage(img, left / dpr, Math.max(0, top - 2 * breath) / dpr, dw / dpr, dh / dpr);
-    else { // the chest sinks over legs that stay put
-      const waist = Math.round(dh * 0.6);
-      ctx.drawImage(img, 0, 0, dw, waist, left / dpr, (top + breath) / dpr, dw / dpr, waist / dpr);
-      ctx.drawImage(img, 0, waist, dw, dh - waist, left / dpr, (top + waist) / dpr, dw / dpr, (dh - waist) / dpr);
+    if (idleId == null || calm.matches || flash) {
+      ctx.drawImage(sprite(name, dw, dh, flash), left / dpr, top / dpr, dw / dpr, dh / dpr);
+      return;
     }
+    const frames = IDLE[name];
+    const frame = (beat() + idleId * 5) % frames;
+    const img = idleFrame(name, frame, frames);
+    const lift = name === 'lich' ? 0.06 : name === 'imp' ? 0.08 : name === 'prince' ? 0.035 : 0;
+    const hover = dh * lift * (1 - Math.cos(2 * Math.PI * frame / frames));
+    ctx.drawImage(img, (left - dw / 8) / dpr, (Math.max(0, top - hover) - dh / 8) / dpr, dw * 1.25 / dpr, dh * 1.25 / dpr);
   }
 
   // ---------- idle life ----------
   const BEAT = 125; // ms; everything idle moves in steps this long, like the frames of an old game
-  const FLIES = new Set(['imp', 'prince']);
+  const IDLE = {
+    spearman: 22, templar: 28, archer: 18, paladin: 32,
+    ironguard: 24, runeguard: 26, thunderer: 20, golem: 32,
+    warden: 20, moonwarden: 24, treant: 34,
+    skeleton: 18, skeletonBig: 26, lich: 24, colossus: 30,
+    imp: 10, fiend: 16, horror: 14, prince: 28,
+  };
+  // Cache one loop at the board art's native resolution, shared by every copy of a unit.
+  // Each pull fades to zero at its edge, so a moving limb never splits off at a seam.
+  function idleFrame(name, frame, frames) {
+    const key = `${name} idle ${frame}`;
+    if (scaled.has(key)) return scaled.get(key);
+    const [, , w, h] = window.ART.at[name];
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = Math.round(w * 1.25); c.height = Math.round(h * 1.25);
+    const ox = Math.round(w / 8), oy = Math.round(h / 8);
+    g.drawImage(sprite(name, w, h), ox, oy);
+    const src = g.getImageData(0, 0, c.width, c.height), out = g.createImageData(c.width, c.height);
+    const dx = new Float32Array(c.width * c.height), dy = new Float32Array(dx.length);
+    // Art coordinates and displacements are percentages of the sprite, excluding padding.
+    function pull(x, y, rx, ry, mx, my) {
+      const cx = ox + x * w / 100, cy = oy + y * h / 100;
+      rx *= w / 100; ry *= h / 100;
+      for (let j = Math.max(0, Math.floor(cy - ry)); j < Math.min(c.height, cy + ry); j++) {
+        const row = 1 - ((j - cy) / ry) ** 2;
+        for (let i = Math.max(0, Math.floor(cx - rx)); i < Math.min(c.width, cx + rx); i++) {
+          const a = row - ((i - cx) / rx) ** 2;
+          if (a <= 0) continue;
+          const k = j * c.width + i, weight = a * a * (3 - 2 * a);
+          dx[k] += weight * mx * w / 100; dy[k] += weight * my * h / 100;
+        }
+      }
+    }
+    const t = frame / frames * 2 * Math.PI, sway = Math.sin(t), rise = (1 - Math.cos(t)) / 2;
+    const pulse = rise ** 3, flutter = Math.sin(2 * t);
+    switch (name) {
+      case 'spearman': // brace the shield, tilt the spear about the grip
+        pull(23, 2, 30, 63, 6 * sway, 0);
+        pull(85, 61, 40, 37, 2 * pulse, -5 * pulse); break;
+      case 'templar': // bow toward the sun lance
+        pull(64, 28, 36, 38, -4 * pulse, 5 * pulse);
+        pull(10, 84, 39, 42, 3 * sway, -4 * rise); break;
+      case 'archer': // sight along the shaft, then ease the draw
+        pull(77, 37, 68, 66, 0, -6 * rise);
+        pull(24, 39, 31, 27, -5 * pulse, -2 * rise); break;
+      case 'paladin':
+        pull(19, 29, 37, 66, 0, -7 * pulse);
+        pull(83, 59, 36, 50, -3 * rise, -2 * rise); break;
+      case 'ironguard': // heft the axe and settle it again
+        pull(15, 40, 36, 58, -2 * sway, -8 * pulse);
+        pull(55, 32, 37, 51, 2 * rise, 2 * rise); break;
+      case 'runeguard':
+        pull(83, 61, 38, 55, 4 * pulse, -6 * pulse);
+        pull(23, 29, 31, 41, 4 * rise, 0); break;
+      case 'thunderer': // barrel dips, lantern swings behind it
+        pull(99, 39, 73, 44, 0, 7 * rise);
+        pull(9, 65, 22, 30, 4 * sway, 0); break;
+      case 'golem':
+        pull(19, 62, 34, 48, -2 * rise, -6 * rise);
+        pull(86, 63, 29, 43, 1 - rise, -5 * (1 - rise));
+        pull(57, 20, 44, 60, 0, 3 * sway); break;
+      case 'warden': // wind catches the cloak and loose hair
+        pull(8, 70, 47, 38, 4 * sway, -6 * rise);
+        pull(27, 30, 32, 32, -3 * rise, 3 * flutter); break;
+      case 'moonwarden':
+        pull(68, 9, 39, 41, -5 * rise, -2 * rise);
+        pull(63, 63, 32, 33, -4 * rise, 2 * rise);
+        pull(9, 69, 34, 32, -3 * sway, -4 * rise); break;
+      case 'treant':
+        pull(49, 6, 82, 67, 6 * sway, 0);
+        pull(19, 31, 32, 34, 0, 3 * flutter);
+        pull(85, 75, 24, 42, -3 * sway, -3 * rise); break;
+      case 'skeleton': { // two quick clacks, then stillness
+        const clack = Math.sin(4 * t) * pulse;
+        pull(56, 12, 27, 26, 4 * clack, -4 * Math.abs(clack));
+        pull(24, 61, 40, 34, 0, 4 * clack); break;
+      }
+      case 'skeletonBig':
+        pull(33, 76, 34, 35, 5 * rise, -8 * rise);
+        pull(79, 55, 37, 43, -3 * pulse, -3 * pulse); break;
+      case 'lich':
+        pull(87, 36, 24, 39, 2 * sway, -7 * rise);
+        pull(13, 86, 44, 34, 4 * flutter, 3 * sway); break;
+      case 'colossus': // shoulders roll in opposition to the heavy hands
+        pull(29, 24, 37, 38, 2 * sway, -4 * sway);
+        pull(84, 62, 33, 46, 3 * sway, 6 * sway);
+        pull(12, 68, 26, 40, 2 * sway, -5 * sway); break;
+      case 'imp':
+        pull(18, 21, 47, 41, -3 * flutter, 10 * flutter);
+        pull(86, 28, 28, 39, 2 * flutter, 8 * flutter);
+        pull(16, 74, 32, 32, 0, 5 * sway); break;
+      case 'fiend':
+        pull(52, 29, 76, 65, 5 * pulse, 8 * pulse);
+        pull(87, 79, 30, 36, 4 * rise, -3 * rise); break;
+      case 'horror':
+        pull(32, 10, 43, 34, 6 * flutter, -7 * rise);
+        pull(80, 46, 33, 40, 4 * sway, 5 * flutter);
+        pull(8, 71, 21, 38, 3 * flutter, -6 * rise); break;
+      case 'prince':
+        pull(6, 27, 42, 57, -5 * rise, -6 * rise);
+        pull(94, 27, 42, 57, 5 * rise, -6 * rise);
+        pull(68, 90, 37, 29, 3 * sway, -4 * rise); break;
+    }
+    const pixels = new Uint32Array(src.data.buffer), result = new Uint32Array(out.data.buffer);
+    for (let i = 0; i < result.length; i++) result[i] = pixels[i - Math.round(dx[i]) - c.width * Math.round(dy[i])];
+    g.putImageData(out, 0, 0);
+    scaled.set(key, c); return c;
+  }
   // Which pixels are lights, by colour, and what they dim to.
   const LIGHT = {
     warm: [(r, g, b) => r > 190 && g > 95 && b < 150 && r > b + 80, '#7a3212'],
@@ -837,8 +1117,6 @@
     ritual: { lights: [['gold', 0.2, 0, 0.8, 0.66], ['gold', 0, 0.8, 1, 1]], moves: [['heave', 0, 0.48, 0.32, 0.92], ['heave', 0.68, 0.48, 1, 0.92]], motes: [0.5, 0.5, '#ffe58a'] },
   };
   function beat() { return calm.matches ? 0 : Math.floor(performance.now() / BEAT); }
-  // How far a chest has sunk, in screen pixels. Each id breathes in its own time.
-  function breathOf(id) { return calm.matches ? 0 : Math.round(Math.max(1, T * dpr * 0.08) * (0.5 - 0.5 * Math.cos((beat() + id * 5) / 14 * 2 * Math.PI))); }
   function lightsOf(name, w, h, n) { // only the lit pixels of one light, in its dimmed colour
     const key = `${name} ${w} ${h} light ${n}`;
     if (scaled.has(key)) return scaled.get(key);
@@ -932,7 +1210,7 @@
     const rooted = new Set([...G.buildings, ...G.trees, ...G.dumps, ...G.rituals].map(o => R.idx(o.x, o.y)));
     const over = []; // health bars and carried corruption, drawn above every sprite
     const targets = play ? [] : targetsFor(), lens = ui.lens && !play;
-    ctx.clearRect(0, 0, T * R.W, T * R.H);
+    drawMap();
     ctx.save();
     if (play && play.shake) ctx.translate(...play.shake);
     const fog = G.fog, vis = play ? play.vis : ui.vis;
@@ -1036,7 +1314,7 @@
       const ranked = R.isKnight(u) || Object.values(R.RANKS).some(k => k.to === u.type);
       base(u.x, u.y, spent ? 'rgba(20, 16, 28, 0.55)' : st.light, ranked ? '#ffcf5a' : '#fff');
       ctx.globalAlpha = spent ? 0.65 : 1;
-      stand(R.isKnight(u) ? 'skeletonBig' : u.type, u.x, u.y, 0.94, spent ? 0 : breathOf(u.id)); // one that is done stands still
+      stand(spriteOf(u), u.x, u.y, 0.94, spent ? undefined : u.id); // one that is done stands still
       ctx.globalAlpha = 1;
       if (ranked) rankStar(cx - T * 0.27, cy - T * 0.25, T * 0.2);
       if (ui.guard.has(u.id)) { // a shield for a troop on guard
@@ -1056,7 +1334,7 @@
     for (const d of G.demons) posed(d.id, p => {
       if (fog && !vis[R.idx(Math.round(d.x + (p.dx || 0)), Math.round(d.y + (p.dy || 0)))]) return;
       base(d.x, d.y, 'rgba(224, 52, 84, 0.8)', d.siege ? '#ffcf5a' : '#4a0716', d.type === 'prince' ? 0.6 : 0.4);
-      stand(d.type, d.x, d.y, 0.94, breathOf(d.id));
+      stand(d.type, d.x, d.y, 0.94, d.id);
       above(d.id, () => hpBar(d.x, d.y, d.hp, R.DEMONS[d.type].hp));
     });
     for (const f of over) f();
@@ -1082,7 +1360,7 @@
     if (!play) drawPreview();
     // selection
     if (ui.sel && !play) {
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#ffdc75'; ctx.lineWidth = 3;
       ctx.strokeRect(ui.sel[0] * T + 1.5, ui.sel[1] * T + 1.5, T - 3, T - 3);
     }
     ctx.restore();
@@ -1226,15 +1504,42 @@
     stages[name] = new Image();
     stages[name].src = window.ART[name];
   }
-  // Grip and weapon outlines in the original sprite's pixels. Pivot the weapon separately from the body.
+  const ironChop = new Image();
+  ironChop.src = window.ART.ironChop;
+  const spearJab = new Image();
+  spearJab.src = window.ART.spearJab;
+  const archerDraw = new Image();
+  archerDraw.src = window.ART.archerDraw;
+  const lichCast = new Image();
+  lichCast.src = window.ART.lichCast;
+  const treantSlam = new Image();
+  treantSlam.src = window.ART.treantSlam;
+  const skeletonSlash = new Image();
+  skeletonSlash.src = window.ART.skeletonSlash;
+  const knightCut = new Image();
+  knightCut.src = window.ART.knightCut;
+  const paladinSmite = new Image();
+  paladinSmite.src = window.ART.paladinSmite;
+  // Centre of the sun inlay in each hammer pose.
+  const hammerSun = [[73, 52], [80, 52], [81, 56], [41, 63], [92, 22], [185, 39], [225, 119], [227, 155], [80, 73]];
+  // Each pose's staff gem relative to the centre of the robe hem.
+  const gems = [[-38, -116], [-38, -116], [-47, -119], [-42, -141], [-25, -140], [30, -131], [88, -94]];
+  // End times relative to release: ready, reach, nock, raise, draw, hold, loose and recover.
+  const drawEnds = [-760, -630, -550, -450, -350, -240, 0, 55, 215, 335, 470];
+  const spearSteps = [2, 1, 2, 3, 2, 1];
+  // Frames 0–8 follow the attack sheet. 9 and 10 close the stride between footfalls.
+  const ironSteps = [10, 9, 2, 9];
+  // Grip, moving silhouette and shoulder in the original sprite's pixels.
   const weapons = {
-    spearman: [15, 53, 'M0 0H21V42L19 60V96H0Z'],
-    templar: [18, 47, 'M0 0H28L21 33V90H15V35H0Z'],
-    ironguard: [14, 46, 'M0 0H37V30L21 41V71H0Z'],
-    runeguard: [19, 48, 'M0 0H38V39H23V77H0Z'],
-    paladin: [29, 57, 'M0 0H48V30L34 44V84H25V42H0Z'],
-    skeleton: [9, 56, 'M0 51L13 48L38 83L25 76L0 58Z'],
-    skeletonBig: [13, 55, 'M0 48L16 51L39 85L23 75L0 56Z'],
+    templar: [18, 47, 'M0 0H28L21 33V90H15V35H0Z', 32, 41],
+    runeguard: [19, 48, 'M0 0H38V39H23V77H0Z', 41, 33],
+    golem: [98, 49, 'M88 33L109 41L128 58V103H94L85 65Z', 87, 38],
+    colossus: [93, 62, 'M83 46L103 59L120 84V110H93L88 78Z', 92, 43],
+    thunderer: [50, 40, 'M42 32L70 26L96 17V49H70L47 46Z', 24, 32],
+  };
+  const bows = {
+    warden: ['M55 0H79V80L52 74L53 46L46 36Z', 178, '#e6d3b0'],
+    moonwarden: ['M46 0H90V76H56L54 43L39 34Z', 166, '#c6baff'],
   };
   const demonMoves = {
     imp: { name: 'Diving claws', color: '#ff8981' },
@@ -1243,34 +1548,86 @@
     prince: { name: 'Infernal cleave', color: '#ff405b' },
   };
   function duel({ by, to, dmg = 0, fire }, at = 0, progress = '') {
-    const u = find(by), d = find(to), shot = SHOT[u.type], demon = demonMoves[u.type];
-    const panel = $('battle'), g = panel.querySelector('canvas').getContext('2d');
+    const u = find(by), d = find(to), panel = $('battle');
+    const terrain = R.tile(play.view, d.x, d.y).t;
+    const backdrop = R.isScar(d.x, d.y) ? stages.scar : terrain === 'mountain' ? stages.ridge :
+      terrain === 'forest' ? stages.forest : R.touchesWater(play.view, d.x, d.y) ? stages.shore : stages.plains;
+    const clip = battleClip(panel, u, d, backdrop, dmg, fire, progress);
+    cue(at, clip.duration, k => {
+      const ms = k * clip.duration;
+      panel.hidden = false;
+      panel.style.opacity = Math.min(ms / 90, 1, (clip.duration - ms) / 130);
+      clip.draw(ms);
+    }, end => {
+      panel.hidden = true;
+      if (demonMoves[u.type]) {
+        if (fire) d.fire = true;
+        if (dmg) hurt(end, to, dmg);
+      }
+    });
+    return at + clip.duration;
+  }
+  function battleClip(panel, u, d, backdrop, dmg, fire, progress) {
+    const g = panel.querySelector('canvas').getContext('2d'), shot = SHOT[u.type], demon = demonMoves[u.type];
     const bonus = R.pressBonus(d);
     const target = R.DEMONS[d.type] || R.BUILDINGS[d.type] || (R.UNITS[d.type] ? { name: R.unitName(d), hp: R.maxHp(d) } :
       d.stage ? { name: ['', 'Sapling', 'Young tree', 'Elder tree'][d.stage], hp: R.TREE.hp[d.stage] } : { name: 'Ritual', hp: R.RITUAL.hp });
     const defender = d.stage ? `tree${d.stage}` : d.type ? spriteOf(d) : 'ritual';
-    const terrain = R.tile(play.view, d.x, d.y).t;
-    const backdrop = R.isScar(d.x, d.y) ? stages.scar : terrain === 'mountain' ? stages.ridge :
-      terrain === 'forest' ? stages.forest : R.touchesWater(play.view, d.x, d.y) ? stages.shore : stages.plains;
-    const kind = spriteOf(u), weapon = weapons[kind];
-    const blade = weapon && new Path2D(weapon[2]);
-    const heroic = kind === 'paladin' || kind === 'runeguard' || kind === 'golem';
+    const kind = spriteOf(u), weapon = weapons[kind], bow = bows[kind];
+    const blade = (weapon || bow) && new Path2D(bow ? bow[0] : weapon[2]);
+    const walking = !shot && kind !== 'imp' && kind !== 'horror';
+    const archer = kind === 'archer', lich = kind === 'lich';
+    const flight = archer ? 170 : lich ? 300 : kind === 'thunderer' ? 190 : 210;
+    const smite = kind === 'paladin';
+    const heroic = smite || kind === 'runeguard' || kind === 'golem';
     const tint = demon?.color || shot || (heroic ? '#ffbf38' : kind === 'treant' ? '#b0ee67' : kind === 'colossus' || kind === 'skeletonBig' ? '#d59aff' : '#ffebaf');
     g.imageSmoothingEnabled = false;
-    function fighter(name, x, lift, tilt, white, swing = 0, reach = 0) {
+    function arm(sx, sy, ex, ey, hx, hy, color, width) {
+      g.save(); g.lineJoin = g.lineCap = 'round';
+      g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.lineTo(hx, hy);
+      for (const [size, ink] of [[width + 3, '#211827'], [width, color]]) {
+        g.lineWidth = size; g.strokeStyle = ink; g.stroke();
+      }
+      g.beginPath(); g.moveTo(ex, ey - 2); g.lineTo(hx, hy - 2);
+      g.lineWidth = 2; g.strokeStyle = '#ffe1ab'; g.stroke();
+      g.fillStyle = '#342130'; g.fillRect(hx - 5, hy - 5, 10, 10);
+      g.fillStyle = '#efc692'; g.fillRect(hx - 3, hy - 4, 6, 7); g.restore();
+    }
+    function fighter(name, x, lift, tilt, white, swing = 0, reach = 0, stride = 0, rise = 0) {
       const [, , w, h] = window.ART.at[name], scale = 126 * (SIZE[name] || 1) / Math.max(w, h);
       g.save(); g.translate(Math.round(x), 253);
       g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(0, 0, w * scale * 0.45, 8, 0, 0, 7); g.fill();
-      g.translate(0, -Math.round(lift)); g.rotate(tilt);
+      g.translate(0, -Math.round(lift));
+      if (name === kind && kind !== 'imp') g.transform(1, 0, -Math.sin(tilt), Math.cos(tilt), 0, 0);
+      else g.rotate(tilt);
       if (demon) g.scale(-1, 1); // the stage is mirrored, but the sprites still face their opponents
       if (name === 'imp' || name === 'fiend' || name === 'horror') g.scale(-1, 1);
       const img = sprite(name, w, h, white);
       g.scale(scale, scale); g.translate(-w / 2, -h);
-      if (blade && name === kind && (swing || reach)) {
-        const body = new Path2D(blade); body.rect(0, 0, w, h);
+      if (stride) {
+        // Keep the planted foot on the baseline. Bend each leg from the same hip seam.
+        const hip = Math.round(h * 0.74), mid = Math.round(w / 2), bob = 4 * Math.abs(stride);
+        g.drawImage(img, 0, 0, w, hip, 0, bob, w, hip);
+        for (const side of [-1, 1]) {
+          const l = side < 0 ? 0 : mid, width = side < 0 ? mid : w - mid;
+          const step = Math.max(0, side * stride);
+          g.save(); g.translate(0, hip + bob);
+          g.transform(1, 0, -side * step * 0.64, 1 - (bob + 6 * step) / (h - hip), 0, 0);
+          g.drawImage(img, l, hip, width, h - hip, l, 0, width, h - hip); g.restore();
+        }
+        g.restore();
+        return;
+      }
+      if (blade && name === kind && (bow || swing || reach || rise)) {
+        const body = new Path2D(blade);
+        body.rect(0, 0, w, h);
         g.save(); g.clip(body, 'evenodd'); g.drawImage(img, 0, 0); g.restore();
-        const [px, py] = weapon;
-        g.translate(px + reach, py); g.rotate(swing); g.translate(-px, -py);
+        if (bow) { g.restore(); return; }
+        const [px, py, , sx, sy] = weapon, hx = px + reach, hy = py - rise;
+        const bone = kind === 'colossus';
+        const color = bone ? '#b99479' : '#856356';
+        arm(sx, sy, (hx + sx) / 2 - 5, (hy + sy) / 2 + 9, hx, hy, color, bone ? 6 : 10);
+        g.translate(hx, hy); g.rotate(swing); g.translate(-px, -py);
         g.clip(blade);
       }
       g.drawImage(img, 0, 0);
@@ -1283,30 +1640,221 @@
       g.fillStyle = color; g.fillRect(x, 42, Math.round(252 * hp / max), 8);
     }
     // Let the player read the matchup before the wind-up. All attacks land at t = 0.
-    const impact = 1200, duration = impact + 860;
-    cue(at, duration, k => {
+    const chop = kind === 'ironguard', jab = kind === 'spearman', slam = kind === 'treant', slash = kind === 'skeleton';
+    const knight = kind === 'skeletonBig';
+    const march = 3 * 360, downswing = 50;
+    // Seven root intervals separate the Treant's fists from the defender.
+    const wave = slam ? 7 * 40 : 0;
+    const impact = smite ? 2480 : knight ? 1660 : slam ? 2080 + wave : lich ? 1510 + flight : archer ? 1250 + flight : jab ? 1140 : chop ? 670 + march + 400 : walking ? 1550 : 1200;
+    const duration = impact + (jab ? 700 : 860);
+    const release = impact - (smite || chop ? downswing : knight ? 100 : slash ? 85 : slam ? 105 + wave : jab ? 60 : shot ? flight : kind === 'horror' ? 350 : 155);
+    const heavy = chop || slam || smite;
+    function draw(ms) {
       // Earlier attacks in this queue have now updated the replay's health.
       const left = Math.max(0, d.hp - dmg);
-      const t = k * duration - impact, ramp = (start, span) => Math.min(1, Math.max(0, (t - start) / span));
-      panel.hidden = false;
-      panel.style.opacity = Math.min(ramp(-impact, 90), 1 - ramp(730, 130));
+      const t = ms - impact, ramp = (start, span) => Math.min(1, Math.max(0, (t - start) / span));
       g.fillStyle = '#28192e'; g.fillRect(0, 0, 640, 320);
-      if (backdrop.naturalWidth) g.drawImage(backdrop, 0, 0);
       g.save();
+      const groundTime = t + wave;
+      const shake = heavy && groundTime >= 0 ? (1 - ramp(-wave, slam ? 280 : 180)) * Math.sin(groundTime / 12) : 0;
+      g.translate(0, Math.round(5 * shake));
+      if (backdrop.naturalWidth) g.drawImage(backdrop, 0, 0);
       if (demon) { g.translate(640, 0); g.scale(-1, 1); }
-      const rush = ramp(-360, 360) ** 2 - Math.sqrt(ramp(120, 380));
-      const wind = Math.sin(Math.PI * ramp(-520, 280));
-      const kick = Math.sin(Math.PI * ramp(0, 340));
-      const swing = ramp(-210, 210) - ramp(90, 300), leap = Math.sin(Math.PI * ramp(-390, 390));
-      const x = 138 - 17 * wind + 252 * rush;
+      const walk = ramp(-1030, 680), stride = walk > 0 && walk < 1 ? Math.sin(walk * 6 * Math.PI) : 0;
+      const wind = Math.sin(Math.PI * (walking ? ramp(-350, 230) : ramp(-520, 280)));
+      const kick = Math.sin(Math.PI * ramp(heavy ? 100 : 0, 340));
+      const swing = (walking ? ramp(-155, 155) ** 2 : ramp(-210, 210)) - ramp(90, 300);
+      const distance = { prince: 163, golem: 188, colossus: 183 }[kind] || 227;
+      const x = 138 + distance * (walk - Math.sin(walk * 12 * Math.PI) / (18 * Math.PI)) - 10 * wind + 25 * swing;
       g.save();
       if (!left) g.globalAlpha = 1 - ramp(220, 320);
       const recoil = R.BUILDINGS[d.type] || !d.type ? 0.15 * kick : kick;
       fighter(defender, 500 + 28 * recoil, 9 * recoil, 0.23 * recoil, t >= 0 && t < 80);
       g.restore();
-      switch (kind) {
-        case 'imp':
-          fighter(kind, x + 39 * rush, 75 * leap + 12 * wind, 0.55 * swing - 0.24 * wind);
+      const raise = ramp(-350, 190) - ramp(-155, 155);
+      if (smite) {
+        const advance = 94 * (ramp(1450 - impact, 300) + ramp(1840 - impact, 300));
+        const foot = Math.round(138 + advance + 44 * (ramp(-downswing, downswing) - ramp(350, 190)));
+        let frame = 0;
+        if (t >= 630) frame = 0;
+        else if (t >= 380) frame = 8;
+        else if (t >= 110) frame = 7;
+        else if (t >= 0) frame = 6;
+        else if (ms >= release) frame = 5;
+        else if (t >= -180) frame = 4;
+        else if (ms >= 2180) frame = 3;
+        else if (ms >= 2000) frame = 2;
+        else if (ms >= 1840) frame = 1;
+        else if (ms >= 1610) frame = 2;
+        else if (ms >= 1450) frame = 1;
+        else if (ms >= 1290) frame = 0;
+        else if (ms >= 560) frame = 4;
+        else if (ms >= 400) frame = 3;
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 59, 7, 0, 0, 7); g.fill();
+        g.drawImage(paladinSmite, frame % 3 * 256, Math.floor(frame / 3) * 176, 256, 176, foot - 120, 77, 256, 176);
+        // The blessing reaches the raised hammer before the inlay ignites.
+        const [hx, hy] = hammerSun[frame];
+        g.save(); g.translate(foot - 120 + hx, 77 + hy);
+        if (ms >= 780 && ms < 1170) {
+          const fall = (ms - 780) / 180;
+          g.globalAlpha = Math.min(1, (1170 - ms) / 210);
+          g.fillStyle = '#ffcf5455'; g.fillRect(-14, -37, 28, 37 * Math.min(1, fall));
+          g.fillStyle = '#fffbd3'; g.fillRect(-3, -37, 6, 37 * Math.min(1, fall));
+        }
+        if (ms >= 960 && t < 360) {
+          const light = Math.min(1, (ms - 960) / 140) - ramp(0, 360);
+          const size = frame === 4 || frame === 5 ? 35 : 20;
+          g.globalAlpha = light; g.fillStyle = '#fff9c8'; g.shadowColor = tint; g.shadowBlur = 12;
+          g.beginPath(); g.arc(0, 0, 9, 0, 2 * Math.PI); g.fill();
+          for (let i = 0; i < 8; i++) {
+            g.rotate(Math.PI / 4);
+            g.beginPath(); g.moveTo(-4, 0); g.lineTo(0, (i % 2 ? size : 0.65 * size) * light); g.lineTo(4, 0); g.fill();
+          }
+        }
+        g.restore();
+      } else if (knight) {
+        // March behind the shield, brace, then drive the blade up through the target.
+        const advance = 87 * (ramp(-1100, 260) + ramp(-740, 260));
+        const foot = Math.round(138 + advance + 46 * (ramp(-100, 100) - ramp(260, 190)));
+        let frame = 0;
+        if (t >= 530) frame = 0;
+        else if (t >= 280) frame = 8;
+        else if (t >= 100) frame = 7;
+        else if (t >= 0) frame = 6;
+        else if (ms >= release) frame = 5;
+        else if (t >= -370) frame = 4;
+        else if (t >= -600) frame = 2;
+        else if (t >= -740) frame = 3;
+        else if (t >= -960) frame = 2;
+        else if (t >= -1100) frame = 1;
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 54, 7, 0, 0, 7); g.fill();
+        g.drawImage(knightCut, frame % 3 * 252, Math.floor(frame / 3) * 154, 252, 154, foot - 119, 99, 252, 154);
+      } else if (slash) {
+        // Two hurried steps, a hitch, then one long stride into the cut.
+        const advance = 64 * ramp(-1050, 220) + 48 * ramp(-790, 140) + 76 * ramp(-520, 210);
+        const foot = Math.round(138 + advance + 33 * (ramp(-85, 85) - ramp(230, 160)));
+        let frame = 0;
+        if (t >= 450) frame = 0;
+        else if (t >= 240) frame = 8;
+        else if (t >= 75) frame = 7;
+        else if (t >= 0) frame = 6;
+        else if (ms >= release) frame = 5;
+        else if (t >= -310) frame = 4;
+        else if (t >= -520) frame = 2;
+        else if (t >= -790) frame = 3;
+        else if (t >= -930) frame = 2;
+        else if (t >= -1050) frame = 1;
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 43, 6, 0, 0, 7); g.fill();
+        g.drawImage(skeletonSlash, frame % 3 * 210, Math.floor(frame / 3) * 140, 210, 140, foot - 75, 113, 210, 140);
+        if (t >= 0 && t < 155) {
+          g.save(); g.globalAlpha = 1 - ramp(65, 90);
+          g.translate(380, 222); g.rotate(0.72 * ramp(55, 45));
+          g.fillStyle = '#efc6ff'; g.beginPath(); g.moveTo(0, -106);
+          g.quadraticCurveTo(81, -107, 96, -43); g.quadraticCurveTo(68, -92, 0, -106); g.fill(); g.restore();
+        }
+      } else if (slam) {
+        // Each root foot settles before the next one lifts. Hold the fists down through the shockwave.
+        const stride = ramp(-1580 - wave, 960);
+        const travel = stride - Math.sin(4 * Math.PI * stride) / (4 * Math.PI);
+        const foot = Math.round(138 + 64 * travel + 8 * (ramp(-105 - wave, 105) - ramp(320 - wave, 240)));
+        let frame = 0;
+        if (groundTime >= 560) frame = 0;
+        else if (groundTime >= 320) frame = 8;
+        else if (groundTime >= 0) frame = 7;
+        else if (ms >= release) frame = 6;
+        else if (groundTime >= -400) frame = 5;
+        else if (groundTime >= -620) frame = 4;
+        else if (groundTime >= -1100) frame = 3;
+        else if (groundTime >= -1340) frame = 2;
+        else if (groundTime >= -1580) frame = 1;
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 70, 9, 0, 0, 7); g.fill();
+        g.drawImage(treantSlam, frame % 3 * 240, Math.floor(frame / 3) * 168, 240, 168, foot - 90, 85, 240, 168);
+        if (groundTime >= 0 && groundTime < 620) {
+          const q = ramp(-wave, 620);
+          g.save(); g.globalAlpha = 1 - ramp(350 - wave, 270);
+          for (let i = 0; i < 14; i++) {
+            g.save(); g.translate(215 + (i - 7) * (8 + 17 * q), 150 - (36 + i % 4 * 17) * Math.sin(q * Math.PI) + 98 * q);
+            g.rotate(i + q * 7); g.fillStyle = i % 2 ? '#bada3e' : '#638f25';
+            g.fillRect(-5, -2, 10, 4); g.fillRect(-3, -3, 6, 6); g.restore();
+          }
+          g.restore();
+        }
+      } else if (jab) {
+        // Three light strides, a level point, then a short lunge and immediate withdrawal.
+        const run = ramp(-640, 480);
+        let frame = 0;
+        if (t >= 330) frame = 0;
+        else if (t >= 175) frame = 8;
+        else if (t >= 70) frame = 7;
+        else if (t >= 0) frame = 6;
+        else if (ms >= release) frame = 5;
+        else if (t >= -160) frame = 4;
+        else if (ms >= 500) frame = spearSteps[Math.floor(run * spearSteps.length)];
+        const foot = Math.round(138 + 148 * run + 32 * (ramp(-60, 60) - ramp(50, 95)));
+        const lift = Math.round(4 * Math.sin(run * 3 * Math.PI) ** 2);
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 42, 6, 0, 0, 7); g.fill();
+        g.drawImage(spearJab, frame % 3 * 288, Math.floor(frame / 3) * 168, 288, 168, foot - 112, 85 - lift, 288, 168);
+      } else if (chop) {
+        // Slow into each planted boot, then push off for the next step.
+        const advance = ramp(-400 - march, march), phase = advance * 3 % 1;
+        const travel = advance - Math.sin(phase * 2 * Math.PI) / (6 * Math.PI);
+        let frame = 0;
+        if (t >= 510) frame = 0;
+        else if (t >= 320) frame = 8;
+        else if (t >= 140) frame = 7;
+        else if (t >= 0) frame = 6;
+        else if (ms >= release) frame = 5;
+        else if (t >= -250) frame = 4;
+        else if (t >= -400) frame = 3;
+        else if (t >= -400 - march) frame = ironSteps[Math.floor(phase * ironSteps.length)];
+        else if (ms >= 500) frame = 1;
+        const foot = Math.round(138 + 227 * travel + 15 * (ramp(-downswing, downswing) - ramp(300, 220)));
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 62, 8, 0, 0, 7); g.fill();
+        if (frame === 5 || (frame === 6 && t < 65)) {
+          // The blade sweeps past the helmet; let the trail disappear during hit stop.
+          g.save(); g.globalAlpha = 1 - ramp(0, 65);
+          for (const [width, color] of [[14, '#fb8918'], [7, '#ffdb65'], [3, '#fffde2']]) {
+            g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+            g.moveTo(337, 113); g.quadraticCurveTo(400, 76, foot + 80, 151);
+            if (frame === 6) g.quadraticCurveTo(472, 171, 468, 201);
+            g.stroke();
+          }
+          g.restore();
+        }
+        g.drawImage(ironChop, frame % 3 * 240, Math.floor(frame / 3) * 176, 240, 176, foot - 120, 77, 240, 176);
+      } else if (walking && t < -350) {
+        fighter(kind, x, 0, 0, false, 0, 0, stride);
+      } else if (archer) {
+        const frame = Math.max(0, drawEnds.findIndex(end => ms - release < end));
+        g.drawImage(archerDraw, frame % 4 * 128, Math.floor(frame / 4) * 104, 128, 104, 42, 102, 192, 156);
+        if (ms >= release && t < 0) {
+          // The final cell holds the same arrow as the drawn pose, starting at its nock.
+          const travel = Math.round(267 * ramp(-flight, flight));
+          g.fillStyle = '#ffeac18c'; g.fillRect(129, 157, travel, 2);
+          g.drawImage(archerDraw, 384, 208, 54, 8, 129 + travel, 152, 81, 12);
+        }
+      } else if (bow) {
+        fighter(kind, 138, 0, 0);
+        const [, y, wood] = bow, draw = ramp(-650, 320), loose = ramp(-flight, 65), rest = ramp(130, 340);
+        const aim = draw - rest, hand = 174 + 12 * aim, pull = 155 - 35 * aim - 12 * (loose - rest);
+        const nock = 155 - 35 * draw + 44 * loose - 9 * rest + 5 * Math.sin(loose * Math.PI);
+        const drop = 17 * (1 - aim);
+        const sleeve = kind === 'warden' ? '#526533' : '#6b548c';
+        arm(147, 173, 163, y + 8 + drop, hand, y + drop, sleeve, 9);
+        g.save(); g.translate(hand, y + drop);
+        g.strokeStyle = '#f6e7c5'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-20, -46); g.lineTo(nock - hand, 0); g.lineTo(-20, 46); g.stroke();
+        g.beginPath(); g.moveTo(-20, -46); g.quadraticCurveTo(6, -27, 0, 0); g.quadraticCurveTo(6, 27, -20, 46);
+        g.lineWidth = 8; g.strokeStyle = '#211827'; g.stroke(); g.lineWidth = 4; g.strokeStyle = wood; g.stroke();
+        if (t < -flight) {
+          g.fillStyle = '#fff2cb'; g.fillRect(nock - hand, -2, 78, 3);
+          g.beginPath(); g.moveTo(nock - hand + 84, 0); g.lineTo(nock - hand + 73, -5); g.lineTo(nock - hand + 73, 5); g.fill();
+        }
+        g.restore();
+        arm(136, 172, pull - 20, y + 8 + drop, pull, y + drop, sleeve, 9);
+      } else switch (kind) {
+        case 'imp': {
+          const dive = ramp(-360, 360) ** 2 - Math.sqrt(ramp(120, 380));
+          fighter(kind, 138 - 17 * wind + 291 * dive, 75 * Math.sin(Math.PI * ramp(-390, 390)) + 12 * wind, 0.55 * swing - 0.24 * wind);
           if (t > -90 && t < 220) {
             g.strokeStyle = tint; g.lineWidth = 5; g.globalAlpha = 1 - ramp(40, 180);
             for (let i = 0; i < 3; i++) {
@@ -1314,8 +1862,9 @@
             }
           }
           break;
+        }
         case 'fiend':
-          fighter(kind, x, 56 * leap, 0.48 * swing - 0.3 * wind);
+          fighter(kind, x, 0, 0.48 * swing - 0.3 * wind);
           if (t >= 0 && t < 360) {
             const q = ramp(0, 360);
             g.strokeStyle = tint; g.lineWidth = 7 * (1 - q); g.beginPath(); g.ellipse(454, 249, 152 * q, 19 * q, 0, 0, 7); g.stroke();
@@ -1324,7 +1873,7 @@
           }
           break;
         case 'horror':
-          fighter(kind, 138 + 38 * swing, 14 * wind, 0.3 * swing - 0.24 * wind);
+          fighter(kind, 138, 0, 0.3 * swing - 0.24 * wind);
           if (t > -350 && t < 300) {
             g.shadowColor = FIREBALL; g.shadowBlur = 9;
             for (let i = 0; i < 72; i++) {
@@ -1338,7 +1887,7 @@
           }
           break;
         case 'prince':
-          fighter(kind, x - 67 * rush, 5 * leap, 0.23 * swing - 0.12 * wind);
+          fighter(kind, x, 0, 0.23 * swing - 0.12 * wind);
           if (t > -200 && t < 300) {
             g.globalAlpha = 1 - ramp(40, 260);
             for (const [width, color] of [[28, tint], [13, '#ff9728'], [5, '#fff7b6']]) {
@@ -1347,69 +1896,99 @@
             }
           }
           break;
-        case 'spearman': fighter(kind, x, 0, 0.12 * rush, false, 1.4 * swing, 29 * swing); break;
-        case 'templar': fighter(kind, x, 15 * leap, 0.2 * rush, false, 1.2 * swing, 34 * swing); break;
-        case 'ironguard': fighter(kind, x, 28 * leap, 0.27 * rush, false, 1.8 * swing - wind, 45 * swing); break;
-        case 'runeguard': fighter(kind, x, 0, 0.33 * rush, false, 1.1 * swing - wind, 48 * swing); break;
-        case 'paladin': fighter(kind, x, 50 * leap, 0.19 * rush, false, 1.7 * swing - 0.7 * wind, 62 * swing); break;
-        case 'skeleton': fighter(kind, x + 26 * rush, 12 * leap, 0.29 * rush, false, -1.54 * swing, 42 * swing); break;
-        case 'skeletonBig': fighter(kind, x + 20 * rush, 0, 0.16 * rush, false, -2.5 * wind - 0.6 * swing, 50 * swing); break;
-        case 'treant': fighter(kind, 138 + 48 * rush, 0, 0.42 * swing - 0.24 * wind); break;
-        case 'golem': fighter(kind, x - 39 * rush, 46 * leap, 0.45 * rush - 0.15 * wind); break;
-        case 'colossus': fighter(kind, x, 10 * leap, 0.49 * rush - 0.28 * wind); break;
-        case 'thunderer': fighter(kind, 138 - 33 * Math.sin(Math.PI * ramp(-190, 340)), 0, -0.16 * swing); break;
-        case 'lich': fighter(kind, 138, 31 * Math.sin(Math.PI * ramp(-520, 840)), 0.13 * swing); break;
-        case 'warden': fighter(kind, 138 + 27 * swing, 44 * Math.sin(Math.PI * ramp(-520, 620)), -0.28 * wind); break;
-        case 'moonwarden': fighter(kind, 138, 18 * Math.sin(Math.PI * ramp(-520, 780)), -0.1 * wind); break;
-        default: fighter(kind, 138 - 9 * wind, 0, -0.14 * wind);
+        case 'templar': fighter(kind, x, 0, 0.2 * swing, false, 1.2 * swing, 34 * swing); break;
+        case 'runeguard': {
+          fighter(kind, x, 0, 0.17 * swing, false, 1.46 * swing - 0.85 * raise,
+            19 * raise + 53 * swing, 0, 35 * raise + 10 * swing);
+          break;
+        }
+        case 'golem': case 'colossus':
+          fighter(kind, x, 0, 0.24 * swing - 0.12 * wind, false, -1.24 * swing - 0.6 * raise, 22 * swing, 0, 23 * raise); break;
+        case 'lich': {
+          const cast = ms - release;
+          const hover = (Math.cos(Math.PI * ramp(90, 520)) - Math.cos(Math.PI * ramp(-1170, 460))) / 2;
+          const cx = 138, hem = 253 - Math.round(25 * hover);
+          let frame = 0;
+          if (t >= 360) frame = 8;
+          else if (t >= 250) frame = 5;
+          else if (t >= 70) frame = 7;
+          else if (cast >= -90) frame = 6;
+          else if (cast >= -190) frame = 5;
+          else if (cast >= -420) frame = 4;
+          else if (cast >= -600) frame = 3;
+          else if (cast >= -850) frame = 2;
+          else if (cast >= -1050) frame = 1;
+          g.save();
+          g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(cx, 253, 48 - 12 * hover, 7, 0, 0, 7); g.fill();
+          g.strokeStyle = shot; g.lineWidth = 2; g.globalAlpha = hover * 0.8;
+          g.beginPath(); g.ellipse(cx, 253, 54, 10, 0, 0, 7); g.stroke();
+          for (let i = 0; i < 12; i++) {
+            const angle = i * Math.PI / 6 + ms / 400;
+            g.fillStyle = i % 2 ? '#d1ff97' : '#ad83fe';
+            g.fillRect(cx + 54 * Math.cos(angle), 253 + 10 * Math.sin(angle) - (ms / 13 + i * 17) % 45, 3, 5);
+          }
+          g.restore();
+          g.drawImage(lichCast, frame % 3 * 240, Math.floor(frame / 3) * 168, 240, 168, cx - 120, hem - 168, 240, 168);
+          if (cast >= -850 && t < 0) {
+            // Hold the casting pose through flight so the first bolt pixel is on the gem.
+            const [dx, dy] = gems[frame], q = ramp(-flight, flight) ** 1.4;
+            const charge = ramp(-1150, 850), size = 5 + 9 * charge;
+            g.save(); g.translate(cx + dx, hem + dy);
+            g.shadowColor = shot; g.shadowBlur = 14; g.fillStyle = shot;
+            for (let i = 1; i <= 11; i++) {
+              const distance = q * (474 - cx - dx) - 7 * i;
+              if (distance > 0) g.fillRect(distance, q * (186 - hem - dy) + 7 * Math.sin(i + q * 16), 12 - i, 12 - i);
+            }
+            g.translate(q * (474 - cx - dx), q * (186 - hem - dy));
+            g.beginPath(); g.arc(0, 0, size, 0, Math.PI * 2); g.fill();
+            g.fillStyle = '#fcffdd'; g.fillRect(-size / 2, -size / 2, size, size);
+            g.restore();
+          }
+          break;
+        }
+        case 'thunderer': {
+          const recoil = Math.sin(Math.PI * ramp(-flight, 260));
+          fighter(kind, 138, 0, -0.08 * recoil, false, -0.22 * recoil, -9 * recoil); break;
+        }
       }
       if (t >= -300 && t < 340) {
         g.save(); g.fillStyle = tint;
-        if (kind === 'treant' || kind === 'colossus' || kind === 'golem') {
+        if (slam || kind === 'colossus' || kind === 'golem') {
           // Roots surge along the ground; bone and stone erupt outwards on impact.
-          const roots = kind === 'treant';
-          for (let i = 0; i < 8; i++) {
-            const rise = Math.sin(Math.PI * ramp(roots ? -300 + i * 37 : -60 + i * 15, 260));
-            const at = roots ? 230 + i * 39 : 395 + i * 22;
-            g.fillStyle = roots ? '#553321' : kind === 'golem' ? '#4c3b50' : '#653d77';
+          for (let i = 0; i < (slam ? 12 : 8); i++) {
+            const rise = Math.sin(Math.PI * ramp(slam ? i * 40 - wave : -60 + i * 15, slam ? 175 : 260));
+            const at = slam ? 320 + i * 20 : 395 + i * 22;
+            g.fillStyle = slam ? '#553321' : kind === 'golem' ? '#4c3b50' : '#653d77';
             const high = rise * (i % 2 ? 87 : 52);
             g.beginPath(); g.moveTo(at, 255); g.lineTo(at + 24, 255 - high); g.lineTo(at + 20, 255); g.fill();
-            g.fillStyle = roots ? tint : kind === 'golem' ? '#ffb52c' : '#fff3ce';
+            g.fillStyle = slam ? tint : kind === 'golem' ? '#ffb52c' : '#fff3ce';
             g.beginPath(); g.moveTo(at + 24, 255 - high); g.lineTo(at + 18, 255); g.lineTo(at + 10, 255); g.fill();
           }
-        } else if (kind === 'paladin' || kind === 'templar') {
-          const beam = Math.sin(Math.PI * ramp(-140, 380));
+        } else if (smite || kind === 'templar') {
+          const beam = smite ? ramp(-20, 40) - ramp(100, 230) : Math.sin(Math.PI * ramp(-140, 380));
           g.globalAlpha = beam * 0.42;
           for (const w of [70, 32, 12]) g.fillRect(490 - w * beam / 2, 62, w * beam, 194);
           g.fillStyle = '#fff'; g.fillRect(446, 146, 88, 8);
-        } else if (kind === 'runeguard' || kind === 'skeletonBig') {
+        } else if (kind === 'runeguard' || knight) {
           g.strokeStyle = tint; g.lineWidth = 5;
           g.translate(482, 186); g.rotate(t / 180); g.globalAlpha = Math.sin(Math.PI * ramp(-220, 520));
           for (let i = 0; i < 3; i++) { g.rotate(Math.PI / 3); g.strokeRect(-48, -48, 96, 96); }
         }
         g.restore();
       }
-      const flight = kind === 'thunderer' ? 190 : kind === 'lich' ? 440 : 300;
-      if (shot && t >= -flight && t < 0) {
+      if (shot && !archer && !lich && t >= -flight && t < 0) {
         const q = ramp(-flight, flight);
-        const start = { lich: 150, thunderer: 187, moonwarden: 148, warden: 157, archer: 166 }[kind];
-        const arc = kind === 'warden' ? 44 : kind === 'thunderer' ? 0 : 13;
-        g.save(); g.translate(186 + 290 * q, start + (186 - start) * q - arc * Math.sin(Math.PI * q));
+        const start = bow ? bow[1] : 187, origin = 194;
+        g.save(); g.translate(origin + (476 - origin) * q, start + (186 - start) * q);
         g.fillStyle = shot;
-        if (kind === 'lich') {
-          g.shadowBlur = 16; g.shadowColor = shot;
-          for (let i = 0; i < 9; i++) {
-            g.fillRect(-i * 8, Math.sin(q * 12 - i) * 13, 9, 9);
-          }
-          g.beginPath(); g.arc(0, 0, 15, 0, 2 * Math.PI); g.fill();
-          g.fillStyle = '#fff'; g.fillRect(-6, -6, 12, 12);
-        } else if (kind === 'thunderer') {
+        if (kind === 'thunderer') {
           for (let i = 0; i < 6; i++) {
             g.globalAlpha = 1 - i / 6; g.fillRect(-10 * i, i - 9, 18 - 2 * i, 18 - 2 * i);
           }
           g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(4, -5, 10, 10);
         } else {
-          g.rotate((186 - start - arc * Math.PI * Math.cos(Math.PI * q)) / 290);
+          g.rotate(Math.atan2(186 - start, 476 - origin));
+          g.save(); g.globalAlpha = 0.55; g.fillRect(-56 - 80 * q, -1, 80 * q, 3); g.restore();
           g.strokeStyle = '#291931'; g.lineWidth = 3;
           g.beginPath(); g.moveTo(10, 0);
           for (const side of [1, -1]) {
@@ -1425,9 +2004,17 @@
         }
         g.restore();
       }
-      if (t >= 0 && t < 340) {
+      if ((jab || archer) && t >= 0 && t < 150) {
+        const q = ramp(0, 150);
+        g.save(); g.translate(474, archer ? 158 : 174); g.globalAlpha = 1 - q;
+        g.fillStyle = '#fff6c5'; g.fillRect(-28, -2, 60 + 26 * q, 4);
+        for (const angle of [-0.8, 0.8]) {
+          g.save(); g.rotate(angle); g.fillRect(20 * q, -2, 25, 4); g.restore();
+        }
+        g.restore();
+      } else if (!jab && !archer && t >= 0 && t < 340) {
         const q = ramp(0, 340);
-        g.save(); g.translate(474, 186); g.globalAlpha = 1 - q;
+        g.save(); g.translate(474, slam ? 245 : chop || smite ? 201 : 186); g.globalAlpha = 1 - q;
         for (let i = 0; i < 15; i++) {
           g.rotate(2 * Math.PI / 15); g.fillStyle = i % 2 ? '#fff6c5' : tint;
           g.fillRect(80 * q, -3, (i % 3 ? 42 : 82) * (1 - q), 6);
@@ -1448,16 +2035,60 @@
       const label = demon ? demon.name : bonus ? `Follow-up  +${bonus}` : shot ? 'Ranged attack' : 'Melee attack';
       const result = !left ? `${target.name} ${R.BUILDINGS[d.type] || !d.type ? 'destroyed' : 'slain'}` : fire ? `${target.name} ignited` : label;
       g.textAlign = 'left'; g.fillText(t > 260 ? result : label, 20, 304, 440);
-      g.textAlign = 'right'; g.font = '20px system-ui'; g.fillStyle = '#e3d9ca'; g.fillText(progress ? 'Tap to skip all' : 'Tap to skip', 620, 303);
-    }, end => {
-      panel.hidden = true;
-      if (demon) {
-        if (fire) d.fire = true;
-        if (dmg) hurt(end, to, dmg);
-      }
-    });
-    return at + duration;
+      g.textAlign = 'right'; g.font = '20px system-ui'; g.fillStyle = '#e3d9ca';
+      g.fillText(panel === $('studio') ? 'Attack preview' : progress ? 'Tap to skip all' : 'Tap to skip', 620, 303);
+    }
+    return { draw, duration, impact, release };
   }
+
+  // Preview the same frames as a real fight, without a turn, a map or a damage callback.
+  const studio = $('studio'), timeline = $('timeline'), attacker = $('attacker');
+  let preview, elapsed, lastFrame, replayId;
+  for (const [type, def] of Object.entries({ ...R.UNITS, skeletonBig: { name: 'Bone Knight' }, ...R.DEMONS })) {
+    attacker.add(new Option(def.name, type));
+  }
+  attacker.value = 'ironguard';
+  function seek(ms) {
+    elapsed = Math.max(0, Math.min(preview.duration, ms));
+    timeline.value = Math.round(elapsed);
+    $('poseTime').textContent = `${timeline.value} ms`;
+    preview.draw(Number(timeline.value));
+  }
+  function replay(now) {
+    seek((elapsed + (now - lastFrame) * Number($('speed').value)) % preview.duration);
+    lastFrame = now;
+    replayId = requestAnimationFrame(replay);
+  }
+  function pause() {
+    cancelAnimationFrame(replayId); replayId = null; $('toggleReplay').textContent = 'Play';
+  }
+  function selectAttack() {
+    const type = attacker.value, demon = R.DEMONS[type];
+    const u = type === 'skeletonBig' ? { type: 'skeleton', carry: R.SKELETON.knightAt } : { type };
+    u.hp = demon ? demon.hp : R.maxHp(u);
+    const d = demon ? { type: 'spearman', hp: R.UNITS.spearman.hp } : { type: 'fiend', hp: R.DEMONS.fiend.hp };
+    preview = battleClip(studio, u, d, stages.plains, demon ? demon.atk : R.attackOf({ tiles: [{ h: 0 }] }, { ...u, x: 0, y: 0 }));
+    timeline.max = preview.duration;
+    $('strikePose').textContent = SHOT[type] ? 'Release' : 'Strike';
+    seek(0);
+  }
+  $('previewAttacks').onclick = async () => {
+    await Promise.all([sheet.decode(), stages.plains.decode(), ironChop.decode(), spearJab.decode(), archerDraw.decode(), lichCast.decode(), treantSlam.decode(), skeletonSlash.decode(), knightCut.decode(), paladinSmite.decode()]);
+    studio.showModal(); selectAttack();
+    if (!calm.matches) $('toggleReplay').click();
+  };
+  attacker.onchange = selectAttack;
+  $('exitStudio').onclick = () => studio.close();
+  studio.onclose = pause;
+  $('toggleReplay').onclick = () => {
+    if (replayId) return pause();
+    $('toggleReplay').textContent = 'Pause'; lastFrame = performance.now(); replayId = requestAnimationFrame(replay);
+  };
+  timeline.oninput = () => { pause(); seek(Number(timeline.value)); };
+  $('backFrame').onclick = () => { pause(); seek(elapsed - 40); };
+  $('nextFrame').onclick = () => { pause(); seek(elapsed + 40); };
+  $('strikePose').onclick = () => { pause(); seek(preview.release); };
+  $('impactPose').onclick = () => { pause(); seek(preview.impact); };
 
   // Map effects use tile coordinates, even if the board is resized mid-animation.
   function glow(x, y, radius, color, strength) {
@@ -1825,7 +2456,7 @@
   function render() {
     if (!G) return;
     ui.vis = R.reveal(G);
-    findSpots(); renderLens(); renderTop(); renderPower(); renderTile(); renderLog(); renderAlerts(); renderDock(); draw();
+    findSpots(); renderLens(); renderTop(); renderPower(); renderTile(); renderLog(); renderAlerts(); renderDock(); renderMini(); draw();
   }
 
   // Idle life needs a redraw every beat, but only while the board can be seen.

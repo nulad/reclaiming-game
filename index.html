@@ -42,10 +42,22 @@
   .endbox button { margin-top: 12px; padding: 10px 20px; border-radius: 8px; border: 0; background: var(--gold); color: #111; font-weight: 600; }
 
   /* game */
-  #game { max-width: 1120px; margin: 0 auto; padding: 12px; }
-  #game[hidden] { display: none; }
-  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 13px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
-  .top h1 { font-size: 20px; color: var(--gold); margin-right: auto; }
+  #game { --panel:#142237; --line:#596576; --muted:#c1cbd9; --gold:#f2cf87; --gap:16px; --header:62px; --card:110px; --wing:155px;
+    position:fixed; inset:0; overflow:hidden; background:#101725; color:var(--text); }
+  #game [hidden] { display:none; }
+  #game button, #game dialog { color:inherit; }
+  #game .plate, .top, #game dialog, #choices, #lensKey, #toast:not(:empty) { background:linear-gradient(150deg,#23354b,#101b2c 75%); border:1px solid #c6a564; border-radius:8px;
+    box-shadow:0 5px 16px #080d18a6,inset 0 0 0 3px #101929,inset 0 0 0 4px #9a824773; }
+  #game button:hover:not(:disabled), #game button:focus-visible { filter:brightness(1.25); border-color:var(--gold); }
+  .top { position:absolute; inset:0 0 auto; display:flex; align-items:center; justify-content:space-between; height:var(--header); padding:0 var(--gap); border-radius:0; }
+  .top h1 { font-size:22px; color:var(--gold); }
+  .cap { display:block; font:600 10px system-ui; letter-spacing:1.4px; text-transform:uppercase; color:var(--gold); }
+  #stores { display:flex; align-items:center; gap:clamp(10px,2vw,34px); background:none; border:0; min-height:42px; }
+  #stores svg { width:22px; height:22px; vertical-align:middle; margin-right:4px; stroke-linejoin:round; }
+  #clock { text-align:right; font:18px Georgia; }
+  #sSurgeWrap { display:block; font:600 12px system-ui; }
+  #sSurgeWrap b { color:#ffb099; }
+  #help { background:none; border:1px solid #bca576; border-radius:50%; width:34px; height:34px; font:19px Georgia; }
   .stat { white-space: nowrap; color: var(--muted); }
   .stat b { color: var(--text); font-weight: 600; }
   .stat.warn b { color: var(--bad); }
@@ -53,15 +65,10 @@
   .gain.none { color: var(--muted); }
   .gain.dry { color: #ffb45e; text-decoration: underline dotted; text-underline-offset: 3px; }
   /* the next-action button and what it opens */
-  .side { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 100px); min-height: 420px; }
-  .side .panel { flex: 1; min-height: 0; overflow-y: auto; }
-  .side .box { flex: none; }
-  #dock { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-  .dockrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .say { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+  #dock { position:absolute; bottom:var(--gap); right:calc(var(--gap) + 6px); display:grid; justify-items:center; gap:10px; }
   #endTurn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; color: var(--muted); font-size: 13px; }
   #endTurn:hover, #endTurn:focus-visible { border-color: var(--accent); color: var(--text); }
-  #next { position: relative; flex: none; width: 124px; height: 124px; border-radius: 50%; border: 4px solid var(--gold); background: radial-gradient(circle at 50% 35%, #3d3650, #1b1822 75%); color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 10px; font-weight: 700; font-size: 13px; line-height: 1.15; text-align: center; box-shadow: 0 0 0 3px #15131a, 0 0 0 4px #6b5a2e; }
+  #next { position: relative; width: 124px; height: 124px; border-radius: 50%; border: 3px solid var(--gold); background: radial-gradient(#355783,#101c30 75%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 10px; font-weight: 700; font-size: 13px; line-height: 1.15; text-align: center; box-shadow: 0 0 0 3px #15131a, 0 0 0 5px #b99751; }
   #next:hover, #next:focus-visible { filter: brightness(1.15); }
   #next:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; }
   #next:active { transform: scale(0.96); }
@@ -70,7 +77,7 @@
   #nextIcon { display: flex; align-items: flex-end; height: 46px; }
   #nextCount { position: absolute; top: -4px; right: -4px; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 15px; background: var(--gold); color: #1a1410; font-size: 15px; line-height: 30px; }
   #nextCount[hidden], #endTurn[hidden], #choices[hidden] { display: none; }
-  #choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+  #choices { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:8px; max-height:32dvh; overflow:auto; }
   .choice { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; text-align: left; font-size: 13px; line-height: 1.2; }
   .choice:only-child { grid-column: 1 / -1; }
   .choice:hover:not(:disabled), .choice:focus-visible { border-color: var(--accent); }
@@ -89,26 +96,77 @@
   .alert.news { color: var(--muted); }
   .alert:hover, .alert:focus-visible { border-color: var(--accent); }
   .alert .art { margin: 0; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
-  @media (max-width: 900px) {
-    .layout { grid-template-columns: minmax(0, 1fr); }
-    .side { position: static; display: block; height: auto; }
-    .side .panel { overflow: visible; }
-    #dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; border-radius: 14px 14px 0 0; border-width: 1px 0 0; box-shadow: 0 -8px 24px #0008; }
-    #alerts { flex-wrap: nowrap; } /* one row to swipe through */
-    #choices:not([hidden]) + #alerts { display: none; } /* an open menu needs the room */
-    #next { width: 108px; height: 108px; }
-    #game { padding-bottom: 210px; }
+  #board { height:100%; touch-action:none; cursor:grab; }
+  #board:active { cursor:grabbing; }
+  #mini { position:absolute; bottom:var(--gap); left:var(--gap); width:var(--wing); padding:7px; touch-action:none; cursor:crosshair; }
+  #zoom { position:absolute; right:var(--gap); top:44%; display:grid; }
+  #zoom button { width:44px; height:44px; background:none; border:0; font-size:22px; }
+  #zoom button+button { border-top:1px solid #ab925e77; }
+  #sSiegeWrap,.lensbar,#alerts { position:absolute; top:calc(var(--header) + var(--gap)); }
+  #sSiegeWrap { left:var(--gap); padding:10px 14px; font:17px Georgia; text-align:left; max-width:220px; }
+  #sSiegeWrap .cap { margin-bottom:4px; }
+  #alerts { left:248px; right:218px; flex-wrap:nowrap; justify-content:safe center; }
+  #toast:empty { display:none; }
+  #game .choice:disabled, #game .act:disabled { opacity:.77; background:#192637; }
+  #game .act.on { border-color:var(--accent); }
+  #game .alert { background:#1c2b41; }
+  #game .alert.bad { background:#422132; }
+  #game .log li .t { color:var(--muted); }
+  #commands { position:absolute; bottom:var(--gap); left:50%; transform:translateX(-50%); width:min(520px,100% - 2 * var(--wing) - 64px); display:grid; gap:6px; }
+  #selection { display:flex; align-items:center; gap:14px; padding:12px 16px; min-height:var(--card); }
+  #inspect { flex:1; text-align:left; background:none; border:0; padding:0; display:flex; gap:14px; align-items:center; }
+  #portrait { flex:none; display:flex; align-items:center; justify-content:center; width:80px; height:80px; border-radius:50%; background:radial-gradient(#627ba5,#152035); border:2px solid var(--gold); overflow:hidden; }
+  #portrait .art { margin:0; }
+  #summary { flex:1; font-size:12px; color:var(--muted); }
+  #summary strong { display:block; color:#ffe4a5; font:23px Georgia; }
+  #summary meter { display:block; width:100%; height:12px; }
+  #selection>button:not(#inspect), #cancel, #game .act, #game .choice, #endTurn { background:#22344c; border:1px solid #806e50; border-radius:6px; }
+  #selection>button:not(#inspect), #cancel { padding:9px; font-size:13px; color:var(--gold); }
+  #toast:not(:empty) { padding:8px 14px; text-align:center; line-height:1.3; }
+  #game dialog { width:min(430px,95vw); max-height:80dvh; padding:14px; }
+  #game dialog::backdrop { background:#060d1b88; }
+  @media(min-width:1000px) {
+    #info:has(#tileInfo:not([hidden])) { margin-right:16px; }
   }
-  .boardwrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  #dismiss { float:right; background:none; border:none; font-size:22px; width:38px; }
+  #game .box { background:none; border:none; padding:6px; }
+  #game .box h3 { color:var(--gold); font-size:21px; }
+  #game #reset { background:none; border:0; color:var(--gold); font-size:13px; padding:8px; }
+  #resetInfo p { margin:12px 0 18px; }
+  #resetInfo button { min-height:44px; text-align:center; }
+  #game #restart { color:#152237; background:var(--gold); font-weight:700; }
+  .profile { display:flex; align-items:center; gap:14px; margin:0 34px 14px 0; }
+  .profile .art { flex:none; margin:0; image-rendering:pixelated; }
+  #game .profile h3 { font-size:24px; color:var(--text); line-height:1.15; margin:4px 0; }
+  .profile meter { display:block; width:100%; height:11px; }
+  .attributes { display:flex; background:#0c1728; padding:10px 0; border-radius:6px; margin:12px 0; }
+  .attributes span { flex:1; text-align:center; color:var(--muted); font-size:12px; }
+  .attributes span+span { border-left:1px solid #38475d; }
+  .attributes b { display:block; font-size:16px; color:var(--text); }
+  #tileInfo p { margin:9px 0; line-height:1.55; }
+  #tileInfo .cap:not(.profile *) { margin-top:16px; border-top:1px solid #bca57666; padding-top:12px; }
+  #tileInfo .act { display:grid; grid-template-columns:auto 1fr; gap:0 10px; align-items:center; padding:10px; }
+  #tileInfo .act .art { grid-row:1/3; margin:0; }
+  #tileInfo .act small { grid-column:2; line-height:1.5; }
   canvas { display: block; width: 100%; height: auto; touch-action: manipulation; border-radius: 4px; }
   canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #battle:not([hidden]) { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #090611c9; cursor: pointer; }
   #battle canvas { width: min(94vw, 166dvh, 768px); border: 2px solid var(--gold); box-shadow: 0 0 0 4px #211729, 0 12px 60px #000; image-rendering: pixelated; }
-  .lensbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
-  #lens { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; font-size: 13px; }
+  #studio { width: min(96vw, 810px); padding: clamp(12px, 3vw, 20px); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); }
+  #studio::backdrop { background: #090611e8; }
+  #studio .mapbar { margin: 0; gap: 8px; }
+  #studio button, #studio select { color: var(--text); min-height: 40px; }
+  #studio select { font: inherit; background: var(--bg); border: 1px solid var(--line); padding: 6px; border-radius: 6px; }
+  #studio canvas { width: 100%; display: block; margin-top: 12px; image-rendering: pixelated; border: 1px solid var(--gold); }
+  #studio input { width: 100%; height: 32px; margin: 4px 0; accent-color: var(--gold); cursor: pointer; }
+  #studio output { font-variant-numeric: tabular-nums; color: var(--gold); }
+  #studio .push { margin-left: auto; }
+  #studio #toggleReplay { background: var(--gold); color: var(--bg); font-weight: 600; min-width: 76px; }
+  .lensbar { right:var(--gap); display:flex; gap:6px; font-size:13px; }
+  .lensbar button { padding:10px 12px; }
+  #lensKey { position:absolute; right:0; top:calc(100% + 5px); padding:10px; width:min(340px,90vw); }
   #lens:hover, #lens:focus-visible { border-color: var(--accent); }
-  #lens[aria-pressed=true] { border-color: var(--bad); background: #4a2434; color: #fff; }
+  #game #lens[aria-pressed=true] { border-color: var(--bad); background: #4a2434; color: #fff; }
   #lensKey { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   #lensKey[hidden] { display: none; }
   #lensKey b { color: var(--text); }
@@ -116,7 +174,6 @@
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
   .art { display: inline-block; background-image: var(--art); vertical-align: middle; margin-right: 4px; }
   .lineup { display: flex; align-items: flex-end; gap: 6px; }
-  .panel { display: flex; flex-direction: column; gap: 12px; }
   .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
   .box h3 { font-size: 17px; margin-bottom: 4px; }
   .box p { margin: 4px 0; color: var(--muted); font-size: 14px; }
@@ -134,6 +191,70 @@
   .log li.good { color: var(--good); }
   .log li.bad { color: var(--bad); }
   .log li .t { color: #6d6778; margin-right: 6px; }
+  #game #next.done { color:#1a1410; }
+  @media(max-width:900px) {
+    #game { --gap:10px; --wing:108px; --card:96px; }
+    .top h1 { display:none; }
+    #next { width:100px; height:100px; font-size:12px; }
+    #portrait { width:58px; height:58px; }
+    #portrait .art { flex:none; scale:.76; }
+    #selection,#inspect { gap:8px; }
+    #summary { font-size:12px; }
+    #summary strong { font-size:19px; }
+    #alerts { left:10px; right:10px; top:calc(var(--header) + 76px); }
+    #lensKey { top:108px; font-size:11px; }
+    #game:has(#alerts[hidden]) #lensKey { top:68px; }
+    .lensbar { z-index:1; }
+  }
+  @media(max-width:680px) {
+    #game { --header:76px; --wing:84px; --gap:8px; }
+    .top { padding-bottom:26px; }
+    #stores { flex:1; padding:0; justify-content:space-evenly; gap:3px; font-size:13px; }
+    #stores svg { width:17px; margin-right:2px; }
+    .gain { font-size:10px; }
+    #clock { position:absolute; bottom:5px; width:100%; left:0; text-align:center; font:600 12px system-ui; }
+    #game #reset { position:absolute; left:2px; bottom:0; padding:6px; }
+    #sSurgeWrap { display:inline; margin-left:14px; }
+    #sSiegeWrap { max-width:46%; padding:8px 10px; font-size:14px; }
+    .cap { font-size:9px; letter-spacing:1px; }
+    .lensbar button { padding:10px 8px; font-size:12px; }
+    #commands { width:calc(100% - 16px); pointer-events:none; }
+    #commands>* { pointer-events:auto; }
+    #mini,#dock { bottom:calc(var(--card) + 22px); }
+    #next { width:84px; height:84px; padding:6px; font-size:11px; }
+    #nextIcon { zoom:.66; }
+    #nextCount { min-width:23px; height:23px; line-height:23px; font-size:12px; }
+    #endTurn { font-size:11px; padding:5px; }
+    #zoom { top:35%; }
+    #zoom button { width:38px; height:40px; }
+    #selection { padding:9px 12px; height:var(--card); }
+    #selection>button:not(#inspect) { max-width:66px; padding:6px; font-size:12px; }
+    #toast:not(:empty),#choices { margin-right:100px; font-size:12px; }
+    #choices { grid-template-columns:1fr; max-height:22dvh; }
+    #summary { font-size:11px; }
+    #nextLabel { max-width:78px; line-height:1.05; }
+    #game:has(#choices:not([hidden])) #mini { display:none; }
+    #commands:has(#choices[hidden]) #toast:not(:empty) { margin-left:94px; margin-right:96px; padding:7px; }
+    #commands:has(#guard:not([hidden])) #cancel { font-size:0; }
+    #commands:has(#guard:not([hidden])) #cancel::after { content:'×'; font-size:18px; }
+  }
+  @media(max-height:560px) {
+    #game { --header:46px; --card:74px; --gap:6px; --wing:95px; }
+    .top { padding-bottom:0; }
+    .top h1,#portrait,#mini { display:none; }
+    #clock { position:static; width:auto; font-size:13px; }
+    #game #reset { position:static; }
+    #sSurgeWrap { display:block; margin:0; font-size:11px; }
+    #dock { bottom:10px; }
+    #commands { left:8px; transform:none; width:min(390px,100% - 128px); }
+    #selection { padding:7px 12px; }
+    #zoom { top:32%; }
+    #zoom button { height:30px; }
+    #alerts { top:52px; left:190px; right:180px; }
+    #choices,#toast:not(:empty),#commands:has(#choices[hidden]) #toast:not(:empty) { margin:0; max-height:23dvh; overflow:auto; }
+    #game #lensKey { top:46px; }
+    #game:has(#lens[aria-pressed=true]) #alerts { display:none; }
+  }
 </style>
 </head>
 <body>
@@ -146,58 +267,89 @@
       <button id="newMap">New map</button>
       <label>Map number <input id="mapInput" type="number" min="0" inputmode="numeric"></label>
       <label><input type="checkbox" id="fogToggle" checked> Fog of war</label>
+      <button id="previewAttacks">Preview attacks</button>
     </div>
     <div class="cards" id="cards"></div>
     <p class="howto"><b>How to play:</b> tap a tile to see it and build on it. The big round button takes you through everything you can still do this turn, then ends it. Press it again to pass something over. When you place a building, the map shows what each spot would give you before you pay. The danger lens above the map shows where demons can hit and where new ones can rise, with the most damage each tile could take. The alerts above the round button show what needs you: tap one to go there, and again for the next place if there are several. Green numbers at the top are what comes in when you end the turn, and turn orange when a building that brings it in is about to run out. Use your faction's power to clean corruption. Tap a troop, then a blue tile to move it or a red demon to attack. A troop can move and then attack, but an attack ends its turn. Gang up: each attack you order on a demon makes the next one that turn deal 1 more damage, up to 2 more, so send your strongest hitter last. Troops left to strike on their own get no bonus. With fog of war on, you only see near your buildings, troops and trees, so send troops ahead to scout. Towers, and troops you gave no attack order, strike on their own when you end the turn. Tap anywhere to skip the fighting. Keys: arrows move the cursor, Enter selects, N is the round button, D is the danger lens, E ends the turn at once, Esc cancels.</p>
   </div>
 </section>
 
+<dialog id="studio" aria-label="Attack preview">
+  <div class="mapbar">
+    <select id="attacker" aria-label="Attacker"></select>
+    <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option></select>
+    <button class="push" id="exitStudio">Close</button>
+  </div>
+  <canvas width="640" height="320" aria-label="Attack preview"></canvas>
+  <input id="timeline" type="range" min="0" step="1" value="0" aria-label="Time in milliseconds">
+  <div class="mapbar">
+    <button id="toggleReplay">Play</button>
+    <button id="backFrame" aria-label="Previous frame">◀</button><button id="nextFrame" aria-label="Next frame">▶</button>
+    <button id="strikePose">Strike</button><button id="impactPose">Impact</button>
+    <output class="push" id="poseTime"></output>
+  </div>
+</dialog>
 <main id="game" hidden>
   <div id="battle" hidden><canvas width="640" height="320" aria-label="Battle animation. Tap or press Escape to skip."></canvas></div>
+  <canvas id="board" tabindex="0" aria-label="Game map. Use arrow keys to move the cursor and Enter to select."></canvas>
   <div class="top">
-    <h1>The Reclaiming</h1>
-    <span class="stat">Turn <b id="sTurn">1</b></span>
-    <span class="stat">Crystals <b id="sC">0</b> <i id="sCIn"></i></span>
-    <span class="stat">Stone <b id="sStone">0</b> <i id="sStoneIn"></i></span>
-    <span class="stat">Wood <b id="sWood">0</b> <i id="sWoodIn"></i></span>
-    <span class="stat" id="sFoodWrap">Food <b id="sFood">0</b> <i id="sFoodIn"></i></span>
-    <span class="stat" id="sSiegeWrap">Scar <b id="sScar">45</b> · <b id="sSiege">guarded</b></span>
-    <span class="stat" id="sSurgeWrap" title="Blight surge">Surge in <b id="sSurge">10</b></span>
+    <h1>The Reclaiming<span class="cap" id="factionName"></span></h1>
+    <button id="stores" aria-label="Resources and income">
+      <span class="stat"><svg viewBox="0 0 24 24"><title>Crystals</title><path fill="#8edffa" stroke="#377ca9" d="M12 1L21 9 12 23 3 9Z M3 9H21M12 1L8 9 12 23 16 9Z"/></svg><b id="sC"></b> <i id="sCIn"></i></span>
+      <span class="stat"><svg viewBox="0 0 24 24"><title>Stone</title><path fill="#bbb9c4" stroke="#717482" d="M2 17L6 7 15 4 22 13 19 20H5Z M6 7L13 13 22 13M13 13L10 20"/></svg><b id="sStone"></b> <i id="sStoneIn"></i></span>
+      <span class="stat"><svg viewBox="0 0 24 24"><title>Wood</title><path fill="#c1824e" stroke="#74472e" d="M2 14L15 3 22 9 9 21 3 20Z M2 14L8 15 9 21M8 15L21 5"/></svg><b id="sWood"></b> <i id="sWoodIn"></i></span>
+      <span class="stat" id="sFoodWrap"><svg viewBox="0 0 24 24"><title>Food</title><path fill="#f8c658" stroke="#c48831" d="M12 23V6M12 8Q5 4 12 1Q19 4 12 8M12 14Q4 14 4 7Q12 8 12 14M12 20Q4 20 4 14Q12 14 12 20M12 14Q20 14 20 7Q12 8 12 14M12 20Q20 20 20 14Q12 14 12 20"/></svg><b id="sFood"></b> <i id="sFoodIn"></i></span>
+    </button>
+    <div id="clock">Turn <b id="sTurn"></b><span id="sSurgeWrap">Surge in <b id="sSurge"></b></span></div>
+    <button id="reset">↻ Reset</button>
+    <button id="help" aria-label="Map guide and chronicle">?</button>
   </div>
-  <div class="layout">
-    <div class="boardwrap">
-      <div class="lensbar">
-        <button id="lens" aria-pressed="false" title="Danger lens (D)">Danger lens</button>
+  <button class="plate" id="sSiegeWrap"><span class="cap">Scar <b id="sScar"></b> · <b id="sSiege"></b></span>Cleanse the Scar ›</button>
+  <div id="alerts" role="group" aria-label="Alerts" hidden></div>
+  <div class="lensbar">
+        <button class="plate" id="powers">Powers</button>
+        <button class="plate" id="lens" aria-pressed="false" title="Danger lens (D)">Danger lens</button>
         <span id="lensKey" hidden><span><i class="sw" style="background:#ff344a"></i>Hit this turn</span> <span><i class="sw" style="background:#ffa032"></i>Hit next turn</span> <span><i class="sw" style="background:#ce54ff"></i>Demons can rise (<b id="lensRise"></b> this turn)</span> <span>Numbers: most damage</span></span>
+  </div>
+  <div id="zoom" class="plate"><button id="zoomIn" aria-label="Zoom in">+</button><button id="center" aria-label="Center selection">⌖</button><button id="zoomOut" aria-label="Zoom out">−</button></div>
+  <canvas class="plate" id="mini" width="200" height="200" aria-label="Minimap. Tap to focus an area."></canvas>
+  <dialog id="info">
+      <button id="dismiss" aria-label="Close">×</button>
+      <div class="box" id="resetInfo" hidden>
+        <h3>Reset this game?</h3>
+        <p id="resetText"></p>
+        <div class="acts">
+          <button class="act" id="restart">Restart this map</button>
+          <button class="act" id="reselect">Choose faction or map</button>
+          <button class="act" id="resume">Keep playing</button>
+        </div>
       </div>
-      <canvas id="board" tabindex="0" aria-label="Game map. Use arrow keys to move the cursor and Enter to select."></canvas>
-      <div class="legend" id="legend"></div>
-    </div>
-    <div class="side">
-    <div class="panel">
+      <div class="box" id="income"></div>
       <div class="box" id="tileInfo"></div>
-      <div class="box">
+      <div class="box" id="abilities">
         <h3 id="powerName"></h3>
         <div id="power"></div>
         <details><summary>How it works</summary><p id="powerText"></p></details>
       </div>
-      <div class="box">
+      <div class="box" id="guide">
+        <h3>Map guide</h3>
+        <p>Drag to pan. Pinch or scroll to zoom. Tap the minimap to travel, or ⌖ to return to the selection. Tap the portrait for details and orders.</p>
+        <div class="legend" id="legend"></div>
         <h3>Chronicle</h3>
         <ul class="log" id="log"></ul>
       </div>
+  </dialog>
+  <div id="commands">
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="choices" hidden></div>
+    <div class="plate" id="selection">
+      <button id="inspect"><span id="portrait"></span><span id="summary"></span></button>
+      <button id="action">Details</button><button id="guard" hidden>Stand guard</button><button id="cancel" hidden>Cancel</button>
     </div>
-    <div id="dock">
-      <div id="choices" hidden></div>
-      <div id="alerts" role="group" aria-label="Alerts" hidden></div>
-      <div class="dockrow">
-        <div class="say">
-          <div id="toast" role="status" aria-live="polite"></div>
-          <button id="endTurn" title="End turn (E)">End turn now</button>
-        </div>
-        <button id="next" title="Next (N)"><span id="nextIcon"></span><span id="nextLabel">End turn</span><span id="nextCount" hidden></span></button>
-      </div>
-    </div>
-    </div>
+  </div>
+  <div id="dock">
+    <button id="next" title="Next (N)"><span id="nextIcon"></span><span id="nextLabel">End turn</span><span id="nextCount" hidden></span></button>
+    <button id="endTurn" title="End turn (E)">End turn now</button>
   </div>
 </main>
 
