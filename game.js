@@ -1,0 +1,1459 @@
+// The Reclaiming: screen, drawing and input. Rules live in rules.js.
+(function () {
+  'use strict';
+  const R = window.Rules;
+  const $ = id => document.getElementById(id);
+
+  const FACTION_STYLE = {
+    dwarves: { color: '#d08a45', light: '#f0b678', terrain: 'Mountains', speed: 'Fastest', danger: 'Huge demons later' },
+    humans: { color: '#6f94e6', light: '#a9c2f5', terrain: 'Plains', speed: 'Middle', danger: 'Danger when you choose' },
+    elves: { color: '#4fbf86', light: '#93e2b6', terrain: 'Lakes and rivers', speed: 'Slowest', danger: 'Small, steady attacks' },
+    undead: { color: '#9a86c8', light: '#d9d3e6', terrain: 'Corrupted land', speed: 'Fast', danger: 'Demons between your walls' },
+  };
+  const LINEUP = { dwarves: ['hold', 'ironguard', 'thunderer', 'golem'], humans: ['keep', 'spearman', 'archer', 'paladin'], elves: ['grove', 'warden', 'treant', 'tree3'], undead: ['athenaeum', 'skeleton', 'lich', 'colossus'] };
+  // How big each sprite is drawn, in tiles. Everything else fills one tile.
+  const SIZE = { hold: 1.15, keep: 1.15, grove: 1.15, athenaeum: 1.15, golem: 1.2, paladin: 1.15, colossus: 1.25, treant: 1.2, imp: 0.75, horror: 1.1, prince: 1.6, tree1: 0.6, tree2: 0.9, tree3: 1.1 };
+  const POWER = {
+    dwarves: { name: 'Geomancy', text: 'Lift corrupted soil from tiles within 3 of a Geomancer Lodge and pack it onto your dump. Each lodge lifts 4 corruption a turn. A dump holds 40, and once it is full you must mark a new one. Every dump erupts on a countdown, sooner as it fills. Each eruption releases demons sized by the pile, and every demon carries its corruption out of the dump, so each eruption leaves the dump weaker until it is spent. A full dump that runs empty disappears and leaves clean land. It also spills corruption back out and blasts every building touching it. Each Deep Mine next to it digs 5 corruption out of it a turn and pays crystals, if it survives. A Rune Golem beside a dump takes the whole blast for everyone there, but its stone never heals. Without one, the blast hits your troops beside the dump too. An Ironguard who survives a dump of strength 2 or more is healed by his runes and becomes a Runeguard, whom no blast can hurt.' },
+    humans: { name: 'Rituals and holy ground', text: 'Priests from a Chapel hold a 3-turn ritual that cleans a 3×3 patch. It wakes demons nearby, and fails if they break the priests. Success leaves crystals and holy ground: your troops there deal 2 more damage, demons lose 1 health a turn, and corruption can\'t creep back. Holy ground fades over 6 turns without a linked Chapel within 3 tiles. A Chapel is linked within 4 tiles of your Keep or of another linked Chapel. Guard them: the Scar\'s defenders march on Chapels first, and a fallen Chapel is desecrated. Its holy ground turns corrupted and 2 Horrors climb out. One Paladin at a time can swear his oath at a linked Chapel. He is mighty on holy ground and ordinary off it, and loses that strength if his Chapel falls. A Spearman who slays a demon from holy ground becomes a Templar.' },
+    elves: { name: 'The waking forest', text: 'Plant saplings by water or a grown tree. They drink corruption from turn 4 and become elders at turn 9, which drink further and seed new saplings. Wardens can\'t hurt Horrors, so wake an elder near a Waking Circle by feeding it 20 crystals, the harvest of your forest: it walks as a Treant and is lost to the forest for good. Horrors set trees and Treants on fire. Fire spreads between touching trees, but never to trees by water. A burning Treant needs a Moonwell within 3 tiles, or water beside it. You always see rivers, lakes and their banks. A Warden who spends 5 turns within 3 tiles of a Moonwell becomes a Moonwarden, who shoots 3 tiles.' },
+    undead: { name: 'The carried corruption', text: `You can build on corrupted land, but that stirs it: demons rise ${R.SKELETON.stir} times as often within 3 tiles of your buildings. An Ossuary raises a Skeleton from a corrupted tile, and the Skeleton takes all of that corruption with it, leaving clean land where no demon can rise. The more it carries, the stronger it is. Each Ossuary commands ${R.SKELETON.command} Skeletons, so to clean more, lay one to rest near a Scriptorium and its corruption becomes crystals. If a Skeleton falls, everything it carried spills back onto the land. Four Skeletons near an Ossuary can fuse for good into one Bone Colossus, which carries all their corruption, draws every demon beside it, and frees their place under your command. A Skeleton that slays a demon on corrupted land draws 1 corruption out of its tile. At ${R.SKELETON.knightAt} it becomes a Bone Knight, and every blow against it does ${R.SKELETON.armour} less damage.` },
+  };
+
+  let G = null;                 // rules state
+  const ui = { sel: null, mode: null, unitId: null, toast: '', toastBad: false, vis: null,
+    menu: null, build: null, passed: new Set(), guard: new Set(), armed: 0, news: [], spots: new Map(), peek: null, lens: false, danger: null, // the next-action button; see todo()
+    map: R.MAPS[Math.floor(Math.random() * R.MAPS.length)], fog: true };
+  const canvas = $('board');
+  const ctx = canvas.getContext('2d');
+  let T = 32;                   // tile size in CSS pixels
+  let dpr = 1;
+  let play = null;              // the turn being played back, if any
+  let flash = false;            // draw sprites white
+  const sheet = new Image();
+  sheet.onload = () => { if (G) draw(); };
+  sheet.src = window.ART.src;
+  document.documentElement.style.setProperty('--art', `url("${window.ART.src}")`);
+  function icon(name, px) { // a sprite inside the page's text
+    const [x, y, w, h] = window.ART.at[name], k = px / Math.max(w, h);
+    return `<i class="art" style="width:${w * k}px;height:${h * k}px;background-size:${window.ART.width * k}px auto;background-position:${-x * k}px ${-y * k}px"></i>`;
+  }
+
+  // ---------- start screen ----------
+  function renderMapbar() {
+    $('mapNum').textContent = ui.map;
+    $('mapNote').textContent = ui.map === 0 ? '(the handmade map)' : R.MAPS.includes(ui.map) ? '(tested fair)' : '(untested)';
+    $('mapInput').value = ui.map;
+  }
+  $('newMap').onclick = () => {
+    let m = ui.map;
+    while (m === ui.map && R.MAPS.length > 1) m = R.MAPS[Math.floor(Math.random() * R.MAPS.length)];
+    ui.map = m; renderMapbar();
+  };
+  $('mapInput').onchange = () => {
+    const m = Math.floor(Number($('mapInput').value));
+    if (Number.isFinite(m) && m >= 0 && m < 1e9) ui.map = m;
+    renderMapbar();
+  };
+  $('fogToggle').onchange = () => { ui.fog = $('fogToggle').checked; };
+  function renderStart() {
+    renderMapbar();
+    $('cards').innerHTML = '';
+    for (const key of ['dwarves', 'humans', 'elves', 'undead']) {
+      const f = R.FACTIONS[key], st = FACTION_STYLE[key];
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.style.setProperty('--fc', st.color);
+      card.innerHTML = `<h2>${f.name}</h2>
+        <div class="lineup">${LINEUP[key].map(n => icon(n, 52)).join('')}</div>
+        <div class="chips"><span class="chip">Home: ${st.terrain}</span><span class="chip">Speed: ${st.speed}</span><span class="chip">${st.danger}</span></div>
+        <p>${f.blurb}</p>
+        <button>Play as ${f.name}</button>`;
+      card.querySelector('button').onclick = () => startGame(key);
+      $('cards').appendChild(card);
+    }
+  }
+  function startGame(faction) {
+    G = R.newGame(faction, undefined, ui.map);
+    G.fog = ui.fog;
+    ui.sel = [R.capital(G).x, R.capital(G).y];
+    close(); ui.toast = ''; ui.passed.clear(); ui.guard.clear(); ui.news = [];
+    $('sFoodWrap').hidden = faction === 'undead'; // the dead don't eat
+    $('start').hidden = true; $('end').hidden = true; $('game').hidden = false;
+    const st = FACTION_STYLE[faction];
+    $('legend').innerHTML = [
+      `<span>${icon('mountain', 16)}Mountains: stone</span>`,
+      `<span>${icon('forest', 16)}Forest: wood</span>`,
+      `<span>${icon('plains', 16)}Plains${faction === 'undead' ? '' : ': food'}</span>`,
+      `<span><i class="sw" style="background:${st.light};border-radius:50%"></i>Disc under your troops (gold star = earned rank, blue shield = on guard)</span>`,
+      `<span>${icon('corrupt', 16)}Corruption (number = strength)</span>`,
+      ...['imp', 'fiend', 'horror', 'prince'].map(d => `<span>${icon(d, 22)}${R.DEMONS[d].name}</span>`),
+      `<span><i class="sw" style="background:#e04a5e;border-radius:50%"></i>Disc under demons (gold ring = Scar defender)</span>`,
+      `<span><i class="sw" style="background:transparent;border:1px solid #e6c36a"></i>Your land</span>`,
+      `<span><i class="sw" style="background:transparent;border:1px dashed #ff5a6a"></i>The Scar</span>`,
+      ...(faction === 'elves' ? [`<span><i class="sw" style="background:#ff6a2a"></i>On fire</span>`] : []),
+      ...(faction === 'humans' ? [`<span><i class="sw" style="background:#d8b852"></i>Holy ground (number = turns until it fades)</span>`] : []),
+      ...(faction === 'undead' ? [`<span><i class="sw" style="background:#6b2a86;border-radius:50%"></i>Corruption a Skeleton carries</span>`] : []),
+      ...(G.fog ? [`<span><i class="sw" style="background:#121018"></i>Unexplored</span>`, `<span><i class="sw" style="background:#4a4552"></i>Out of sight</span>`] : []),
+    ].join('');
+    resize();
+    render();
+    canvas.focus();
+    window.scrollTo(0, 0);
+  }
+  const cap = s => s[0].toUpperCase() + s.slice(1);
+
+  // ---------- input ----------
+  function modeProblem(mode, x, y) {
+    if (mode === 'lift') return R.liftProblem(G, x, y);
+    if (mode === 'ritual') return R.ritualProblem(G, x, y);
+    if (mode === 'plant') return R.plantProblem(G, x, y);
+    if (mode === 'dump') return R.dumpProblem(G, x, y);
+    if (mode === 'wake') return R.wakeProblem(G, x, y);
+    if (mode === 'raise') return R.raiseProblem(G, x, y);
+    if (mode === 'rest') return R.restProblem(G, x, y);
+    if (mode === 'fuse') return R.fuseProblem(G, x, y);
+    if (mode === 'build') return R.buildProblem(G, ui.build, x, y);
+    return 'Unknown action';
+  }
+  function modeAct(mode, x, y) {
+    if (mode === 'lift') return R.lift(G, x, y);
+    if (mode === 'ritual') return R.startRitual(G, x, y);
+    if (mode === 'plant') return R.plant(G, x, y);
+    if (mode === 'dump') return R.setDump(G, x, y);
+    if (mode === 'wake') return R.wake(G, x, y);
+    if (mode === 'raise') return R.raise(G, x, y);
+    if (mode === 'rest') return R.layToRest(G, x, y);
+    if (mode === 'fuse') return R.fuse(G, x, y);
+    if (mode === 'build') return R.build(G, ui.build, x, y);
+  }
+  function close() { ui.mode = null; ui.unitId = null; ui.menu = null; ui.build = null; }
+  function foes(u) { return R.strikeTargets(G, u.id).filter(d => !G.fog || ui.vis[R.idx(d.x, d.y)]); } // the demons you can see and it can hit
+  function canAct(u) { return !u.moved || foes(u).length > 0; }
+  function order(u) {
+    ui.mode = 'move'; ui.unitId = u.id; ui.sel = [u.x, u.y];
+    const n = R.unitName(u), hit = foes(u).length;
+    toast(u.moved ? `Tap a red demon to attack with the ${n}. Left alone, it strikes when the turn ends.` : hit ? `Tap a red demon to attack, or a blue tile to move the ${n} first.` : `Pick a highlighted tile to move the ${n}.`);
+  }
+  function attackWith(u, d) {
+    const board = calm.matches ? null : structuredClone(G), foe = R.DEMONS[d.type].name, name = R.unitName(u);
+    const r = R.strike(G, u.id, d.id);
+    close();
+    if (!r.ok) { toast(r.msg, true); return finish(); }
+    ui.guard.delete(u.id);
+    toast(r.slain ? `The ${name} slew the ${foe}.` : `The ${name} hit the ${foe} for ${r.dmg}. ${G.units.some(e => foes(e).includes(d)) ? `Order another troop onto it now for +${R.pressBonus(d)} damage.` : ''}`);
+    if (board) playBack([{ kind: 'duel', what: { by: u.id, to: d.id, dmg: r.dmg }, board }]); else finish();
+  }
+  function toast(msg, bad) { ui.toast = msg; ui.toastBad = !!bad; }
+
+  function handleTile(x, y, touch) {
+    if (!G || G.over) return;
+    // A finger can't hover, so its first tap on a spot previews the building and the second builds it.
+    const first = touch && ui.mode === 'build' && ui.spots.has(R.idx(x, y)) && !(ui.sel[0] === x && ui.sel[1] === y);
+    ui.sel = [x, y]; ui.menu = null;
+    if (first) return render();
+    if (ui.mode === 'move') {
+      const mover = G.units.find(u => u.id === ui.unitId), foe = foes(mover).find(d => d.x === x && d.y === y);
+      if (foe) return attackWith(mover, foe);
+      const { ok, path } = R.moveUnit(G, ui.unitId, x, y);
+      ui.mode = null; ui.unitId = null;
+      if (ok) {
+        ui.guard.delete(mover.id); toast('Moved.');
+        ui.vis = R.reveal(G); // the move may have brought demons into sight
+        if (foes(mover).length) order(mover);
+        if (!calm.matches) return playBack([{ kind: 'walk', what: { id: mover.id, path }, board: structuredClone(G) }]);
+        return finish();
+      }
+    } else if (ui.mode) {
+      const p = modeProblem(ui.mode, x, y);
+      if (p) {
+        // A tap that is not a valid target leaves the action and selects the tile instead.
+        ui.mode = null;
+        const u = G.units.find(e => e.x === x && e.y === y);
+        if (u && canAct(u)) order(u);
+        else toast(p, true);
+        return finish();
+      }
+      const before = R.tile(G, x, y).c, crystals = G.res.c;
+      modeAct(ui.mode, x, y);
+      if (ui.mode === 'lift') toast(`Lifted ${before - R.tile(G, x, y).c} corruption onto the dump. ${R.liftsLeft(G)} left this turn.`);
+      else if (ui.mode === 'dump') toast('Dump chosen. Now lift soil onto it.');
+      else if (ui.mode === 'ritual') toast('Ritual started. Guard the priests for 3 turns.');
+      else if (ui.mode === 'plant') toast('Sapling planted.');
+      else if (ui.mode === 'wake') toast('The tree woke as a Treant. It can move next turn.');
+      else if (ui.mode === 'raise') toast(`A Skeleton rose carrying ${before} corruption. It can move next turn.`);
+      else if (ui.mode === 'rest') toast(`Laid to rest for ${G.res.c - crystals} crystal${G.res.c - crystals === 1 ? '' : 's'}.`);
+      else if (ui.mode === 'build') toast(`${R.BUILDINGS[ui.build].name} built.`);
+      else if (ui.mode === 'fuse') toast('Four Skeletons fused into a Bone Colossus. It can move next turn.');
+      const keep = ((ui.mode === 'raise' || ui.mode === 'rest') && anyTarget(ui.mode)) || (ui.mode === 'lift' && R.liftsLeft(G) > 0) || (ui.mode === 'plant' && R.plantsLeft(G) > 0) || (ui.mode === 'wake' && G.trees.some(t => !R.wakeProblem(G, t.x, t.y)));
+      if (!keep) ui.mode = null;
+      return finish();
+    }
+    const u = G.units.find(e => e.x === x && e.y === y);
+    if (u && canAct(u)) order(u);
+    else toast('');
+    finish();
+  }
+  function anyTarget(mode) { for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) if (!modeProblem(mode, x, y)) return true; return false; }
+  function setMode(mode) {
+    if (ui.mode === mode) { close(); toast(''); }
+    else {
+      close(); ui.mode = mode;
+      toast({ lift: 'Tap a corrupted tile near a Geomancer Lodge.', dump: 'Tap the tile that will hold the dump. Pick it with care: it will spawn demons.', ritual: 'Tap a corrupted tile near a Chapel.', plant: 'Tap a highlighted tile to plant a sapling.', wake: 'Tap a highlighted elder tree. It leaves the forest for good.', raise: 'Tap a corrupted tile near an Ossuary. Stronger corruption makes a stronger Skeleton.', rest: 'Tap a highlighted Skeleton. You lose the soldier and gain its crystals.', fuse: 'Tap a highlighted Skeleton. It and the three nearest to it fuse for good.' }[mode]);
+    }
+    render();
+  }
+  function endTurn() {
+    if (!G || G.over || play) return;
+    close(); ui.passed.clear();
+    const phases = [], last = G.log[G.log.length - 1];
+    R.endTurn(G, calm.matches ? undefined : (kind, what) => phases.push({ kind, what, board: structuredClone(G) }));
+    ui.news = G.log.slice(G.log.lastIndexOf(last) + 1).filter(l => l.alert);
+    $('alerts').scrollTo(0, 0);
+    toast(`Turn ${G.turn} begins.`);
+    playBack(phases);
+  }
+
+  // ---------- the next-action button ----------
+  // Everything you can still do this turn, most pressing first. The button opens these one by one and only then ends the turn.
+  // Pressing on passes over the open one until next turn.
+  const TASKS = {
+    dwarves: [['dump', 'Choose a dump', 'dump'], ['lift', 'Lift soil', 'lodge']],
+    humans: [['ritual', 'Begin a ritual', 'ritual']],
+    elves: [['wake', 'Wake a tree', 'treant'], ['plant', 'Plant a sapling', 'tree1']],
+    undead: [['rest', 'Lay one to rest', 'scriptorium'], ['raise', 'Raise a Skeleton', 'skeleton'], ['fuse', 'Fuse a Colossus', 'colossus']],
+  };
+  const ALERT = 3; // tiles at which a demon calls a guard back to you
+  function spriteOf(u) { return R.isKnight(u) ? 'skeletonBig' : u.type; }
+  function threatened(u) { return G.demons.some(d => R.dist(d.x, d.y, u.x, u.y) <= ALERT && (!G.fog || ui.vis[R.idx(d.x, d.y)])); }
+  function firstTarget(problem) { for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) if (!problem(x, y)) return [x, y]; return null; }
+  function buildSpot(type) { return R.shortOf(G, R.BUILDINGS[type].cost) ? null : firstTarget((x, y) => R.buildProblem(G, type, x, y)); }
+  function todo() {
+    const list = [], add = (id, label, icon, at, go) => { if (!ui.passed.has(id)) list.push({ id, label, icon, at, go }); };
+    const movers = G.units.filter(u => (!ui.guard.has(u.id) || threatened(u)) && (foes(u).length || R.moveTargets(G, u.id).length));
+    const move = u => add(`unit ${u.id}`, foes(u).length ? `${R.unitName(u)} can attack` : `Move ${R.unitName(u)}`, spriteOf(u), [u.x, u.y], () => order(u));
+    movers.filter(threatened).sort((a, b) => !!foes(b).length - !!foes(a).length).forEach(move);
+    for (const [mode, label, icon] of TASKS[G.faction]) {
+      if (mode === 'dump' && !G.buildings.some(b => b.type === 'lodge')) continue; // nothing to fill it with yet
+      const at = firstTarget((x, y) => modeProblem(mode, x, y));
+      if (at) add(mode, label, icon, at, () => setMode(mode));
+    }
+    if (R.FACTIONS[G.faction].buildings.some(buildSpot)) add('build', 'Build', 'quarry', null, () => { ui.menu = 'build'; toast('Pick what to build.'); });
+    const front = [...G.buildings].sort((a, b) => R.dist(a.x, a.y, R.CENTER, R.CENTER) - R.dist(b.x, b.y, R.CENTER, R.CENTER));
+    const asked = new Set(); // one reminder for each kind of building, from the one nearest the Scar
+    for (const b of front) {
+      const can = (R.BUILDINGS[b.type].recruits || []).filter(t => !R.recruitProblem(G, b.id, t));
+      if (!can.length || asked.has(b.type)) continue;
+      asked.add(b.type);
+      add(`train ${b.type}`, { lodge: 'Carve a Golem', chapel: 'Swear in a Paladin' }[b.type] || 'Train troops', can[0], [b.x, b.y], () => { ui.menu = `train ${b.type}`; ui.sel = [b.x, b.y]; toast(`Pick who to train at this ${R.BUILDINGS[b.type].name}.`); });
+    }
+    movers.filter(u => !threatened(u)).forEach(move);
+    return list;
+  }
+  function openTask() { return ui.mode === 'move' ? `unit ${ui.unitId}` : ui.mode || ui.menu; }
+  function next() {
+    if (!G || G.over || play) return;
+    const open = openTask();
+    if (open) ui.passed.add(open);
+    const list = todo();
+    if (!list.length) {
+      if (performance.now() - ui.armed > 400) endTurn(); // a hurried double press must not end the turn
+      return;
+    }
+    close(); list[0].go();
+    if (list.length === 1) ui.armed = performance.now();
+    render();
+    if (list[0].at) show(...list[0].at);
+  }
+  function show(x, y) { // scroll until the tile can be seen above the dock
+    const r = canvas.getBoundingClientRect(), k = r.width / R.W, top = r.top + y * k, dock = $('dock');
+    const floor = getComputedStyle(dock).position === 'fixed' ? dock.getBoundingClientRect().top : window.innerHeight;
+    if (top < 0 || top + k > floor) window.scrollBy({ top: top + k / 2 - floor / 2, behavior: calm.matches ? 'auto' : 'smooth' });
+  }
+  // ---------- placement preview ----------
+  const BADGE = { lodge: 'corruption in reach', mine: 'crystals a turn', chapel: 'tiles ready for a ritual', tower: 'buildings in range', spire: 'buildings in range', seedhouse: 'tiles ready to plant', circle: 'elder trees in reach', moonwell: 'Treants it would newly heal', ossuary: 'corruption in reach', scriptorium: 'crystals from Skeletons in reach' };
+  // The game as you know it: land out of sight as you last saw it, and unexplored land as clean.
+  function known() { return G.fog ? { ...G, tiles: G.tiles.map((t, i) => ui.vis[i] ? t : { ...t, c: G.seen[i] ? G.mem[i] : 0 }), demons: G.demons.filter(d => ui.vis[R.idx(d.x, d.y)]) } : G; }
+  // One spot in words. n is the number shown on its tile, good what you gain, bad what it risks.
+  function spotOf(s, type, x, y) {
+    const seen = ([tx, ty]) => !G.fog || G.seen[R.idx(tx, ty)], d = R.BUILDINGS[type], p = R.preview(s, type, x, y);
+    const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+    const near = list => list.filter(e => R.dist(e.x, e.y, x, y) <= p.reach), c = ([tx, ty]) => R.tile(s, tx, ty).c;
+    for (const k of ['works', 'stirred', 'land']) p[k] = p[k].filter(seen);
+    p.land = p.land.filter(([tx, ty]) => R.tile(G, tx, ty).t !== 'water' && !R.isScar(tx, ty)); // only land you could use
+    const good = [], bad = [], sum = p.works.reduce((n, at) => n + c(at), 0);
+    p.n = null;
+    if (d.reserve) { const [k, n] = Object.entries(d.prod)[0]; good.push(`+${n} ${k} a turn for ${d.reserve / n} turns`); }
+    else if (type === 'lodge') { p.n = sum; good.push(sum ? `Reaches ${sum} corruption on ${many(p.works.length, 'tile')}` : 'No corruption in reach'); }
+    else if (type === 'mine') { p.n = p.crystals; good.push(`+${many(p.crystals, 'crystal')} next turn`); }
+    else if (type === 'chapel') {
+      p.n = p.works.length;
+      good.push(p.n ? `Can hold rituals on ${many(p.n, 'corrupted tile')}` : 'No corruption in reach for a ritual');
+      if (p.link) {
+        good.push(`links to your ${p.link.type === 'chapel' ? `Chapel at ${p.link.x + 1},${p.link.y + 1}` : 'Keep'}`);
+        if (p.rejoined.length) good.push(`joins ${many(p.rejoined.length, 'cut-off Chapel')} again`);
+      } else bad.push('Too far to link to your Keep, so its holy ground will fade');
+    } else if (d.attack) {
+      const foes = near(s.demons).length;
+      p.works = near(G.buildings).map(b => [b.x, b.y]); p.n = p.works.length;
+      good.push(`Has ${many(p.n, 'building')} in range${foes ? ` and ${many(foes, 'demon')} to shoot now` : ''}`);
+    } else if (type === 'seedhouse') { p.n = p.works.length; good.push(p.n ? `Can plant on ${many(p.n, 'tile')} now` : 'Nowhere to plant in reach yet'); }
+    else if (type === 'circle') { p.n = p.works.length; good.push(p.n ? `Has ${many(p.n, 'elder tree')} in reach to wake` : 'No elder tree in reach yet'); }
+    else if (type === 'moonwell') {
+      const wells = G.buildings.filter(b => b.type === 'moonwell'), treants = near(G.units.filter(u => u.type === 'treant')), wardens = near(G.units.filter(u => u.type === 'warden'));
+      p.n = treants.filter(u => !wells.some(w => R.dist(w.x, w.y, u.x, u.y) <= p.reach)).length;
+      p.works = [...treants, ...wardens].map(u => [u.x, u.y]);
+      good.push(treants.length ? `Heals ${many(treants.length, 'Treant')} in reach${p.n < treants.length ? `, ${treants.length - p.n} already healed by another well` : ''}` : 'No Treant in reach now');
+      if (wardens.length) good.push(`${many(wardens.length, 'Warden')} in reach can earn a rank here`);
+    } else if (type === 'ossuary') { p.n = sum; good.push(sum ? `Reaches ${sum} corruption, the strongest tile holding ${Math.max(...p.works.map(c))}` : 'No corruption in reach', `commands ${R.SKELETON.command} more Skeletons`); }
+    else if (type === 'scriptorium') { p.n = near(G.units.filter(u => u.type === 'skeleton')).reduce((n, u) => n + u.carry, 0); good.push(p.works.length ? `Has ${many(p.works.length, 'Skeleton')} in reach, worth ${many(p.n, 'crystal')}` : 'No Skeleton in reach now'); }
+    else good.push(`Trains troops ${many(R.dist(x, y, R.CENTER, R.CENTER) - 1, 'tile')} from the Scar`);
+    if (p.land.length) good.push(`claims ${many(p.land.length, 'new tile')}`);
+    if (p.wakesScar) bad.unshift('Wakes the Scar and starts the siege');
+    if (p.blast) bad.push('Every eruption of the dump beside it hits it');
+    if (p.stirred.length) bad.push(`Demons can rise from ${many(p.stirred.length, 'more tile')}`);
+    p.warn = p.wakesScar || (type === 'chapel' && !p.link);
+    p.html = `${good.join(', ')}.${bad.map(b => ` <span class="risk">${b}.</span>`).join('')}`;
+    return p;
+  }
+  function findSpots() {
+    ui.spots = new Map();
+    if (ui.mode !== 'build') return;
+    const s = known();
+    for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) if (!R.buildProblem(G, ui.build, x, y)) ui.spots.set(R.idx(x, y), spotOf(s, ui.build, x, y));
+  }
+  function startBuild(type) {
+    close(); ui.mode = 'build'; ui.build = type; findSpots();
+    // begin on the most useful spot that carries no warning
+    const [i] = [...ui.spots].sort(([, a], [, b]) => a.warn - b.warn || b.n - a.n)[0];
+    ui.sel = [i % R.W, Math.floor(i / R.W)];
+    toast(`${window.matchMedia('(hover: hover)').matches ? 'Point at a tile to see what you get. Click to build.' : 'Tap a tile to see what you get. Tap it again to build.'}${spotsDiffer() ? ` Numbers: ${BADGE[type]}.` : ''}`);
+    render(); show(...ui.sel);
+  }
+  function drawSpots() {
+    const most = Math.max(1, ...[...ui.spots.values()].map(p => p.n || 0));
+    for (const [i, p] of ui.spots) {
+      const x = i % R.W * T, y = Math.floor(i / R.W) * T, hue = p.warn ? '255, 180, 94' : '143, 211, 255';
+      ctx.fillStyle = `rgba(${hue}, ${p.n === null ? 0.28 : 0.1 + 0.4 * p.n / most})`; ctx.fillRect(x, y, T, T);
+      ctx.strokeStyle = `rgba(${hue}, 0.9)`; ctx.lineWidth = 1.5; ctx.strokeRect(x + 1.5, y + 1.5, T - 3, T - 3);
+    }
+  }
+  // The building as it would stand there, how far it reaches, and what it would touch.
+  function drawPreview() {
+    const at = ui.peek || (ui.mode === 'build' && ui.sel && ui.spots.has(R.idx(...ui.sel)) && { type: ui.build, x: ui.sel[0], y: ui.sel[1], p: ui.spots.get(R.idx(...ui.sel)) });
+    if (at) drawReach(at);
+    if (spotsDiffer()) for (const [i, p] of ui.spots) if (p.n !== null && !(ui.sel && i === R.idx(...ui.sel))) letter(String(p.n), (i % R.W + 0.5) * T, (Math.floor(i / R.W) + 0.5) * T, Math.max(10, Math.round(T * 0.42)), p.n ? '#fff' : '#a9b6c2', '#12303f');
+  }
+  function spotsDiffer() { return [...ui.spots.values()].some(p => p.n); }
+  function drawReach({ type, x, y, p }) {
+    ctx.save();
+    ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+    for (const [lx, ly] of p.land) ctx.strokeRect(lx * T + 3, ly * T + 3, T - 6, T - 6);
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(127, 255, 170, 0.1)'; ctx.strokeStyle = '#7fffaa'; ctx.lineWidth = 2;
+    for (const [wx, wy] of p.works) { ctx.fillRect(wx * T, wy * T, T, T); ctx.strokeRect(wx * T + 2, wy * T + 2, T - 4, T - 4); }
+    if (p.reach) {
+      const x0 = Math.max(0, x - p.reach), y0 = Math.max(0, y - p.reach), x1 = Math.min(R.W, x + p.reach + 1), y1 = Math.min(R.H, y + p.reach + 1);
+      ctx.strokeStyle = '#fff'; ctx.setLineDash([7, 5]); ctx.strokeRect(x0 * T + 1, y0 * T + 1, (x1 - x0) * T - 2, (y1 - y0) * T - 2);
+    }
+    if (p.link) { ctx.strokeStyle = '#ffe8a0'; ctx.lineWidth = 3; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo((p.link.x + 0.5) * T, (p.link.y + 0.5) * T); ctx.lineTo((x + 0.5) * T, (y + 0.5) * T); ctx.stroke(); }
+    ctx.setLineDash([]); ctx.globalAlpha = 0.8; stand(type, x, y);
+    ctx.restore();
+  }
+
+  // ---------- danger lens ----------
+  function toggleLens() { ui.lens = !ui.lens; render(); }
+  function renderLens() {
+    ui.danger = ui.lens ? R.danger(known()) : null;
+    $('lens').setAttribute('aria-pressed', ui.lens);
+    $('lensKey').hidden = !ui.lens;
+    if (ui.lens) $('lensRise').textContent = `${Math.round(100 * (1 - ui.danger.rise.reduce((p, r) => p * (1 - r[3]), 1)))}%`;
+  }
+  function drawLens() {
+    ctx.fillStyle = 'rgba(12, 10, 20, 0.5)'; ctx.fillRect(0, 0, T * R.W, T * R.H); // the land steps back
+    const { now, next, rise } = ui.danger;
+    for (const [x, y, type] of rise) {
+      ctx.fillStyle = `rgba(206, 84, 255, ${{ imp: 0.18, fiend: 0.32, horror: 0.46 }[type]})`; ctx.fillRect(x * T, y * T, T, T);
+      const [, , w, h] = window.ART.at[type], k = T * 0.5 / Math.max(w, h), sw = w * k, sh = h * k;
+      ctx.globalAlpha = 0.75; ctx.drawImage(sprite(type, Math.round(sw * dpr), Math.round(sh * dpr)), (x + 0.5) * T - sw / 2, (y + 0.5) * T - sh / 2, sw, sh); ctx.globalAlpha = 1;
+    }
+    for (let i = 0; i < now.length; i++) {
+      const x = i % R.W, y = Math.floor(i / R.W);
+      if (!(now[i] || next[i]) || R.tile(G, x, y).t === 'water' || (G.fog && !G.seen[i])) continue;
+      ctx.fillStyle = now[i] ? 'rgba(255, 52, 74, 0.55)' : 'rgba(255, 160, 50, 0.42)'; ctx.fillRect(x * T, y * T, T, T);
+      ctx.strokeStyle = now[i] ? '#ff5a6e' : '#ffb45e'; ctx.lineWidth = 1.5; ctx.strokeRect(x * T + 1, y * T + 1, T - 2, T - 2);
+    }
+  }
+  function drawDamage() { // above the sprites, so it shows on what would be hit
+    const { now, next } = ui.danger;
+    now.forEach((n, i) => {
+      const x = i % R.W, y = Math.floor(i / R.W), most = n || next[i];
+      if (most && !R.isDump(G, x, y) && R.tile(G, x, y).t !== 'water' && (!G.fog || G.seen[i])) letter(String(most), (x + (most > 9 ? 0.3 : 0.2)) * T, (y + 0.8) * T, Math.max(9, Math.round(T * 0.34)), n ? '#fff' : '#ffe2b8', n ? '#8a1020' : '#5a3000');
+    });
+  }
+  function lensLine(x, y) {
+    const i = R.idx(x, y), { now, next, rise } = ui.danger, r = rise.find(r => r[0] === x && r[1] === y), out = [];
+    if (now[i]) out.push(`Up to ${now[i]} damage here when this turn ends.`);
+    else if (next[i]) out.push(`Safe as this turn ends, but up to ${next[i]} damage here a turn later if demons step closer.`);
+    if (r) out.push(`${{ imp: 'An Imp', fiend: 'A Fiend', horror: 'A Horror' }[r[2]]} can rise here, a ${(r[3] * 100).toFixed(1)}% chance each turn.`);
+    return `<p><b class="risk">Danger:</b> ${out.join(' ') || 'none that you can see.'}</p>`;
+  }
+
+  // ---------- alerts ----------
+  // What is about to go wrong, worst first, then what was lost as the last turn ended. Alerts that read the same share one chip.
+  const SOON = 3; // turns before a gatherer runs dry that you hear about it
+  function turnsLeft(b) { const d = R.BUILDINGS[b.type]; return d.reserve ? Math.ceil(b.left / Object.values(d.prod)[0]) : Infinity; }
+  function alerts() {
+    const list = [], inTurns = n => n === 1 ? 'next turn' : `in ${n} turns`;
+    const add = (tone, pic, label, e, say) => {
+      const same = list.find(a => a.label === label && a.tone === tone);
+      if (same) same.at.push([e.x, e.y, say]); else list.push({ tone, pic, label, at: [[e.x, e.y, say]] });
+    };
+    const demons = G.demons.filter(d => !G.fog || ui.vis[R.idx(d.x, d.y)]), near = (e, r) => demons.filter(d => R.dist(d.x, d.y, e.x, e.y) <= r);
+    const attacked = (e, name) => {
+      const foe = near(e, 1).sort((a, b) => R.DEMONS[b.type].atk - R.DEMONS[a.type].atk)[0];
+      if (foe) add('bad', foe.type, `${R.DEMONS[foe.type].name} at your ${name}`, e, `${{ imp: 'An', prince: 'The' }[foe.type] || 'A'} ${R.DEMONS[foe.type].name} stands beside your ${name} and can strike it when the turn ends.`);
+    };
+    const cap = R.capital(G);
+    if (cap) attacked(cap, R.BUILDINGS[cap.type].name);
+    if (G.siege.state === 'active' && G.siege.wave < R.WAVES.length && G.siege.next === 1) add('bad', 'scar', `Wave ${G.siege.wave + 1} rises next turn`, { x: R.CENTER, y: R.CENTER }, siegeLine());
+    for (const d of G.dumps) if (d.pile > 0 && d.erupt === 1) add('bad', 'erupting', 'Dump erupts next turn', d, `The dump at ${d.x + 1},${d.y + 1} erupts when the turn ends. Its blast hits everything beside it.`);
+    G.rituals.forEach(r => attacked(r, 'ritual'));
+    G.buildings.forEach(b => { if (b !== cap) attacked(b, R.BUILDINGS[b.type].name); });
+    G.trees.forEach(t => attacked(t, 'trees'));
+    for (const u of G.units) if (u.fire) add('bad', 'treant', 'Treant on fire', u, `This Treant loses ${R.FIRE.treant} health a turn until it is near a Moonwell or touches water.`);
+    for (const t of G.trees) if (t.fire) add('bad', `tree${t.stage}`, 'Tree on fire', t, 'This tree burns until it dies, and may set trees touching it alight.');
+    if (G.faction === 'humans') { const linked = R.chapelLinks(G); for (const b of G.buildings) if (b.type === 'chapel' && !linked.has(b)) add('warn', 'chapel', 'Chapel cut off', b, 'This Chapel no longer links to your Keep, so holy ground that only it tends is fading.'); }
+    const home = [...G.buildings, ...G.trees, ...G.rituals];
+    for (const d of demons) {
+      const gap = Math.min(...home.map(e => R.dist(d.x, d.y, e.x, e.y)));
+      if (gap > 1 && gap <= ALERT) add('warn', d.type, `${R.DEMONS[d.type].name} close by`, d, `This ${R.DEMONS[d.type].name} is ${gap} tiles from your nearest building${G.faction === 'elves' ? ' or tree' : ''}.`);
+    }
+    for (const b of G.buildings) if (turnsLeft(b) <= SOON) add('warn', b.type, `${R.BUILDINGS[b.type].name} runs out ${inTurns(turnsLeft(b))}`, b, `Only ${b.left} ${Object.keys(R.BUILDINGS[b.type].prod)[0]} left here. Then it collapses and you need another.`);
+    for (const l of ui.news) add('news', l.alert[0], l.alert[1], { x: l.alert[2], y: l.alert[3] }, l.msg);
+    return list;
+  }
+  function renderAlerts() {
+    const box = $('alerts'), { scrollLeft, scrollTop } = box;
+    box.innerHTML = '';
+    alerts().forEach((a, i) => {
+      const b = document.createElement('button');
+      b.className = `alert ${a.tone}`;
+      b.innerHTML = `${icon(a.pic, 22)}<span>${a.label}</span>${a.at.length > 1 ? `<b aria-label="${a.at.length} places">×${a.at.length}</b>` : ''}`;
+      b.onclick = () => { // each press goes to the next place
+        const now = a.at.findIndex(([x, y]) => ui.sel && ui.sel[0] === x && ui.sel[1] === y), [x, y, say] = a.at[(now + 1) % a.at.length];
+        close(); ui.sel = [x, y]; toast(say); render(); show(x, y);
+        if (box.children[i]) box.children[i].focus({ preventScroll: true });
+      };
+      box.appendChild(b);
+    });
+    box.hidden = !box.children.length;
+    box.scrollTo(scrollLeft, scrollTop); // stay where you had swiped to
+  }
+  function choice(pic, name, sub, onClick, disabled) {
+    const b = document.createElement('button');
+    b.className = 'choice'; b.disabled = !!disabled; b.onclick = onClick;
+    b.innerHTML = `<span class="pic">${icon(pic, 34)}</span><span>${name}<small>${sub}</small></span>`;
+    return b;
+  }
+  function train(b, type) { const r = R.recruit(G, b.id, type); toast(r.ok ? `${R.UNITS[type].name} ready. Moves next turn.` : r.msg, !r.ok); render(); }
+  function renderDock() {
+    const open = openTask(), list = todo(), after = list.filter(t => t.id !== open), up = after[0], box = $('choices');
+    box.innerHTML = '';
+    if (ui.menu === 'build') for (const type of R.FACTIONS[G.faction].buildings) {
+      const d = R.BUILDINGS[type], short = R.shortOf(G, d.cost), at = buildSpot(type);
+      box.appendChild(choice(type, d.name, short || (at ? R.costText(G, d.cost) : { mountain: 'No free mountain in your land', forest: 'No free forest in your land', plains: 'No free plains in your land', dump: 'No free tile beside a dump', roots: 'No free tile by water or trees' }[d.req] || 'No free tile in your land'), () => startBuild(type), !at));
+    } else if (ui.menu) {
+      const b = G.buildings.find(b => b.x === ui.sel[0] && b.y === ui.sel[1]);
+      for (const type of R.BUILDINGS[b.type].recruits) {
+        const d = R.UNITS[type], p = R.recruitProblem(G, b.id, type);
+        box.appendChild(choice(type, d.name, p || `${R.costText(G, d.cost)} · ${d.hp} health, ${d.atk} damage`, () => train(b, type), p));
+      }
+    } else if (ui.mode === 'build') {
+      const [x, y] = ui.sel, p = ui.spots.get(R.idx(x, y));
+      if (p) box.appendChild(choice(ui.build, `Build ${R.BUILDINGS[ui.build].name} at ${x + 1},${y + 1}`, p.html, () => handleTile(x, y)));
+    } else if (ui.mode === 'move') {
+      const u = G.units.find(u => u.id === ui.unitId);
+      for (const d of foes(u).sort((a, b) => a.hp - b.hp).slice(0, 4)) {
+        const dmg = R.strikeDamage(G, u, d), more = R.pressBonus(d) ? `, <b class="kill">+${R.pressBonus(d)} included</b>` : '';
+        const twin = foes(u).some(e => e !== d && e.type === d.type); // name the tile when two of a kind are in reach
+        box.appendChild(choice(d.type, `Attack ${R.DEMONS[d.type].name}${twin ? ` at ${d.x + 1},${d.y + 1}` : ''}`, dmg >= d.hp ? `<b class="kill">Slays it</b> (${dmg} damage${more})` : `${dmg} damage${more}, leaves ${d.hp - dmg} of ${R.DEMONS[d.type].hp} health`, () => attackWith(u, d)));
+      }
+      if (!u.moved && !ui.guard.has(u.id)) box.appendChild(choice(spriteOf(u), 'Stand guard', `Stays here and won't ask again until a demon is within ${ALERT} tiles`, () => { ui.guard.add(u.id); if (threatened(u)) ui.passed.add(`unit ${u.id}`); close(); toast(`The ${R.unitName(u)} stands guard.`); render(); }));
+    }
+    box.hidden = !box.children.length;
+    $('toast').textContent = ui.toast || (up ? 'You can still act this turn.' : 'Nothing left to do this turn.');
+    $('toast').className = ui.toastBad ? 'bad' : '';
+    $('next').classList.toggle('done', !up);
+    $('nextLabel').textContent = up ? up.label : 'End turn';
+    $('nextIcon').innerHTML = up ? icon(up.icon, 46) : '<svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true"><path d="M5 4l8 8-8 8zM13 4l8 8-8 8z" fill="currentColor"/></svg>';
+    $('nextCount').textContent = after.length; $('nextCount').hidden = !up;
+    $('nextCount').setAttribute('aria-label', `${after.length} left to do`);
+    $('endTurn').hidden = !up;
+  }
+
+  function finish() {
+    render();
+    if (G.over) setTimeout(showEnd, 500);
+  }
+  function showEnd() {
+    $('game').hidden = true; $('end').hidden = false;
+    const won = G.over === 'won';
+    $('endTitle').textContent = won ? 'The land is reclaimed' : 'Your capital has fallen';
+    $('endTitle').style.color = won ? 'var(--good)' : 'var(--bad)';
+    $('endText').textContent = won
+      ? `The ${R.FACTIONS[G.faction].name.toLowerCase()} cleansed the Scar in ${G.turn - 1} turn${G.turn - 1 === 1 ? '' : 's'}.`
+      : `The ${R.FACTIONS[G.faction].name.toLowerCase()} held out for ${G.turn} turn${G.turn === 1 ? '' : 's'}. ${R.scarRemaining(G)} corruption still fills the Scar.`;
+    $('endText').textContent += G.map ? ` Map ${G.map}.` : ' The handmade map.';
+    $('again').focus();
+  }
+
+  function tileUnder(e) {
+    const r = canvas.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / (r.width / R.W)), y = Math.floor((e.clientY - r.top) / (r.height / R.H));
+    return x >= 0 && y >= 0 && x < R.W && y < R.H ? [x, y] : null;
+  }
+  let touching = false;
+  canvas.addEventListener('pointerdown', e => { touching = e.pointerType !== 'mouse'; });
+  canvas.addEventListener('click', e => { const at = tileUnder(e); if (at) handleTile(...at, touching); });
+  canvas.addEventListener('pointermove', e => { // pointing at a spot previews the building there
+    if (e.pointerType !== 'mouse' || !G || play || ui.mode !== 'build') return;
+    const at = tileUnder(e);
+    if (!at || !ui.spots.has(R.idx(...at)) || R.idx(...at) === R.idx(...ui.sel)) return;
+    ui.sel = at; render();
+  });
+  document.addEventListener('keydown', e => {
+    if (!G || $('game').hidden) return;
+    if (play) { // any key the game uses skips to the end of the turn
+      if (/^(Enter| |e|E|n|N|d|D|Escape|Arrow.*)$/.test(e.key)) { e.preventDefault(); settle(); }
+      return;
+    }
+    if (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
+    const moves = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+    if (moves[e.key]) {
+      e.preventDefault();
+      canvas.focus({ preventScroll: true }); // so Enter picks the tile, not the button pressed last
+      const [x, y] = ui.sel || [0, 0];
+      ui.sel = [Math.max(0, Math.min(R.W - 1, x + moves[e.key][0])), Math.max(0, Math.min(R.H - 1, y + moves[e.key][1]))];
+      render();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (ui.sel) handleTile(ui.sel[0], ui.sel[1]);
+    } else if (e.key === 'e' || e.key === 'E') {
+      endTurn();
+    } else if (e.key === 'n' || e.key === 'N') {
+      next();
+    } else if (e.key === 'd' || e.key === 'D') {
+      toggleLens();
+    } else if (e.key === 'Escape') {
+      close(); toast(''); render();
+    }
+  });
+  $('game').addEventListener('click', e => { if (play) { e.stopPropagation(); settle(); } }, true);
+  $('endTurn').onclick = endTurn;
+  $('next').onclick = next;
+  $('lens').onclick = toggleLens;
+  $('again').onclick = () => { $('end').hidden = true; $('start').hidden = false; G = null; renderMapbar(); };
+  window.addEventListener('resize', () => { if (G) { resize(); if (play) draw(); else render(); } });
+
+  // ---------- panel ----------
+  function button(label, sub, onClick, opts = {}) {
+    const b = document.createElement('button');
+    b.className = 'act' + (opts.on ? ' on' : '');
+    b.innerHTML = `${label}${sub ? `<small>${sub}</small>` : ''}`;
+    if (opts.disabled) b.disabled = true;
+    b.onclick = onClick;
+    return b;
+  }
+  function renderPower() {
+    const box = $('power'), f = G.faction, p = POWER[f];
+    box.innerHTML = '';
+    $('powerName').textContent = p.name; $('powerText').textContent = p.text;
+    const acts = document.createElement('div'); acts.className = 'acts';
+    if (f === 'dwarves') {
+      const open = R.openDump(G);
+      if (!open) acts.appendChild(button(G.dumps.length ? 'Mark a new dump' : 'Choose the dump', `Pick a tile to hold up to ${R.DUMP_CAP} lifted corruption`, () => setMode('dump'), { on: ui.mode === 'dump' }));
+      const hasLodge = G.buildings.some(b => b.type === 'lodge');
+      const left = R.liftsLeft(G);
+      const why = !hasLodge ? 'Build a Geomancer Lodge first' : !G.dumps.length ? 'Choose the dump first' : !open ? 'Your dump is full. Mark a new one' : left ? `${left} corruption left to lift this turn` : 'No lifts left this turn';
+      acts.appendChild(button('Lift soil', why, () => setMode('lift'), { on: ui.mode === 'lift', disabled: !hasLodge || !open || !left }));
+      G.dumps.forEach(d => box.insertAdjacentHTML('beforeend', `<p>${d === open ? `Dump at ${d.x + 1},${d.y + 1} holds <b>${d.pile}</b> of ${R.DUMP_CAP}` : `Full dump at ${d.x + 1},${d.y + 1} has <b>${d.pile}</b> left`}, strength ${R.dumpStrength(d)} of 5. ${d.pile ? `<b style="color:var(--bad)">Erupts ${d.erupt === 1 ? 'next turn' : `in ${d.erupt} turns`}.</b>` : ''}</p>`));
+    } else if (f === 'humans') {
+      const chapels = G.buildings.filter(b => b.type === 'chapel');
+      const free = chapels.filter(c => !G.rituals.some(r => r.chapelId === c.id)).length;
+      const why = !chapels.length ? 'Build a Chapel first' : free ? `${free} chapel ready · costs ${R.costText(G, R.RITUAL.cost)}` : 'Every chapel is busy';
+      acts.appendChild(button('Begin a ritual', why, () => setMode('ritual'), { on: ui.mode === 'ritual', disabled: !free }));
+      G.rituals.forEach(r => box.insertAdjacentHTML('beforeend', `<p>Ritual at ${r.x + 1},${r.y + 1}: ${r.left} turn${r.left === 1 ? '' : 's'} left, priests ${Math.max(0, r.hp)}/${R.RITUAL.hp}.</p>`));
+      const holy = G.tiles.filter(t => t.h > 0).length, fading = G.tiles.filter(t => t.h > 0 && t.h < R.HOLY.turns).length;
+      const cut = chapels.length - R.chapelLinks(G).size;
+      if (holy) box.insertAdjacentHTML('beforeend', `<p><b>${holy}</b> tile${holy === 1 ? '' : 's'} of holy ground${fading ? `, <b style="color:var(--bad)">${fading} fading</b>` : ''}.</p>`);
+      if (cut) box.insertAdjacentHTML('beforeend', `<p><b style="color:var(--bad)">${cut} Chapel${cut === 1 ? ' is' : 's are'} cut off from your Keep.</b></p>`);
+    } else if (f === 'undead') {
+      const sk = G.units.filter(u => u.type === 'skeleton'), limit = R.commandLimit(G), short = R.shortOf(G, R.SKELETON.cost);
+      const canRaise = anyTarget('raise'), canRest = anyTarget('rest');
+      const whyRaise = !limit ? 'Build an Ossuary first' : canRaise ? `${R.raisesLeft(G)} left this turn · costs ${R.costText(G, R.SKELETON.cost)}` : sk.length >= limit ? 'Command limit reached. Lay one to rest or build another Ossuary' : !R.raisesLeft(G) ? 'No raising left this turn' : short || 'No free corrupted tile in reach of an Ossuary';
+      acts.appendChild(button('Raise a Skeleton', whyRaise, () => setMode('raise'), { on: ui.mode === 'raise', disabled: !canRaise }));
+      const whyRest = !G.buildings.some(b => b.type === 'scriptorium') ? 'Build a Scriptorium first' : canRest ? 'Turns the corruption it carries into crystals' : !R.restsLeft(G) ? 'No rest left this turn' : `No Skeleton within ${R.SKELETON.rest} tiles of a Scriptorium`;
+      acts.appendChild(button('Lay a Skeleton to rest', whyRest, () => setMode('rest'), { on: ui.mode === 'rest', disabled: !canRest }));
+      const canFuse = anyTarget('fuse'), giant = G.units.some(u => u.type === 'colossus');
+      acts.appendChild(button('Fuse a Bone Colossus', giant ? 'You already have one' : canFuse ? 'Four Skeletons become one giant that carries all their corruption' : `Needs ${R.COLOSSUS.skeletons} Skeletons within ${R.COLOSSUS.reach} tiles of each other, near an Ossuary`, () => setMode('fuse'), { on: ui.mode === 'fuse', disabled: !canFuse }));
+      box.insertAdjacentHTML('beforeend', `<p><b>${sk.length}</b> of ${limit} Skeletons commanded, carrying <b>${sk.reduce((n, u) => n + u.carry, 0)}</b> corruption.</p>`);
+    } else {
+      const has = G.buildings.some(b => b.type === 'seedhouse');
+      const left = R.plantsLeft(G);
+      const why = !has ? 'Build a Seed House first' : left ? `${left} planting left · costs ${R.costText(G, R.TREE.cost)}` : 'No planting left this turn';
+      acts.appendChild(button('Plant a sapling', why, () => setMode('plant'), { on: ui.mode === 'plant', disabled: !has || !left }));
+      const circle = G.buildings.some(b => b.type === 'circle'), ready = G.trees.filter(t => !R.wakeProblem(G, t.x, t.y)).length;
+      const whyWake = !circle ? 'Build a Waking Circle first' : ready ? `${R.costText(G, R.TREANT.cost)} · ${ready} elder tree${ready === 1 ? '' : 's'} in reach · you lose the tree for good` : R.shortOf(G, R.TREANT.cost) ? `Costs ${R.costText(G, R.TREANT.cost)} · ${R.shortOf(G, R.TREANT.cost)}` : R.wakesLeft(G) ? 'No elder tree in reach of a Circle' : 'No waking left this turn';
+      acts.appendChild(button('Wake an elder tree', whyWake, () => setMode('wake'), { on: ui.mode === 'wake', disabled: !ready }));
+      if (G.trees.length) box.insertAdjacentHTML('beforeend', `<p>${G.trees.length} tree${G.trees.length === 1 ? '' : 's'}, ${G.trees.filter(t => t.stage >= 2 && !t.fire).length} able to drink corruption${G.trees.some(t => t.fire) ? `, <b style="color:var(--bad)">${G.trees.filter(t => t.fire).length} on fire</b>` : ''}${G.units.some(u => u.type === 'treant') ? `, ${G.units.filter(u => u.type === 'treant').length} awake${G.units.some(u => u.fire) ? ` (<b style="color:var(--bad)">${G.units.filter(u => u.fire).length} on fire</b>)` : ''}` : ''}.</p>`);
+    }
+    box.appendChild(acts);
+  }
+  function corruptionWord(c) { return ['Clean', 'Faint', 'Light', 'Heavy', 'Deep', 'Abyssal'][c]; }
+  function renderTile() {
+    const box = $('tileInfo');
+    box.innerHTML = '';
+    if (!ui.sel) { box.innerHTML = '<p>Tap a tile.</p>'; return; }
+    const [x, y] = ui.sel, i = R.idx(x, y);
+    if (G.fog && !G.seen[i]) {
+      box.innerHTML = `<h3>Unexplored · ${x + 1},${y + 1}</h3><p>No one has seen this land yet. Build nearby or send a troop to scout it.</p>`;
+      return;
+    }
+    const inSight = !G.fog || ui.vis[i];
+    const t = inSight ? R.tile(G, x, y) : { t: R.tile(G, x, y).t, c: G.mem[i], h: R.tile(G, x, y).h };
+    let e = R.entityAt(G, x, y);
+    if (e && !inSight && G.demons.includes(e)) e = null;
+    const terrain = cap(t.t);
+    let html = `<h3>${terrain} · ${x + 1},${y + 1}</h3>`;
+    if (!inSight) html += '<p>Out of sight. This is how the land looked when you last saw it.</p>';
+    if (t.t !== 'water') html += `<p>${R.isDump(G, x, y) ? (d => `${d.full ? 'A full dump' : 'The open dump'}: ${d.pile}${d.full ? '' : ` of ${R.DUMP_CAP}`} corruption packed here, strength ${R.dumpStrength(d)}. ${d.pile ? `Erupts ${d.erupt === 1 ? 'next turn' : `in ${d.erupt} turns`}, then every ${R.eruptEvery(d)} turns.` : ''}${d.full ? ' Each demon it releases drains it, and it disappears once empty.' : ''}`)(R.dumpAt(G, x, y)) : t.c ? `${corruptionWord(t.c)} corruption, strength ${t.c} of 5. It can spawn ${t.c >= 5 ? 'Horrors' : t.c >= 3 ? 'Fiends' : 'Imps'}.` : 'Clean land.'}</p>`;
+    if (t.h > 0) html += `<p><b style="color:var(--gold)">Holy ground.</b> Troops here deal ${R.HOLY.atk} more damage, a sworn Paladin ${R.UNITS.paladin.holyAtk}, and demons lose ${R.HOLY.burn} health a turn. ${t.h < R.HOLY.turns ? `It fades in ${t.h} turn${t.h === 1 ? '' : 's'} unless a linked Chapel stands within ${R.HOLY.keep} tiles.` : ''}</p>`;
+    if (ui.lens && t.t !== 'water') html += lensLine(x, y);
+    if (R.isScar(x, y)) html += `<p>Part of the Scar, where the Demon Lord fell. ${siegeLine()}</p>`;
+    if (e) {
+      if (G.buildings.includes(e)) { const d = R.BUILDINGS[e.type]; html += `<p><b>${d.name}</b> · ${Math.max(0, e.hp)}/${d.hp} health.${d.reserve ? ` ${e.left} ${Object.keys(d.prod)[0]} left.` : ''}${e.type === 'chapel' ? (R.chapelLinks(G).has(e) ? ' Linked to your Keep.' : ' <b style="color:var(--bad)">Cut off from your Keep.</b>') : ''} ${d.desc}</p>`; }
+      else if (G.units.includes(e)) { const d = R.UNITS[e.type]; html += `<p><b>${R.unitName(e)}</b> · ${e.hp}/${R.maxHp(e)} health, ${R.attackOf(G, e)} damage, range ${d.range}.${e.type === 'colossus' ? ` Carries <b>${e.carry}</b> corruption, and all of it spills here if it falls. Demons beside it strike it first.` : e.carry ? ` Carries <b>${e.carry}</b> corruption: ${e.carry} crystal${e.carry === 1 ? '' : 's'} if laid to rest, spilled here if it falls.` : ''}${e.type === 'golem' ? ' Takes the blast for every building and troop beside a dump it touches. It never heals.' : ''}${e.type === 'paladin' ? (R.isSworn(G, e) ? ` Deals ${R.UNITS.paladin.holyAtk} more damage on holy ground while his Chapel at ${(c => `${c.x + 1},${c.y + 1}`)(G.buildings.find(b => b.id === e.chapelId))} stands.` : ' <b style="color:var(--bad)">His Chapel has fallen.</b> Holy ground no longer gives him strength.') : ''} ${rankLine(e)} ${e.struck ? 'Already attacked this turn.' : e.moved ? `Already moved this turn${foes(e).length ? ', but can still attack' : ''}.` : ui.guard.has(e.id) ? 'Standing guard until you move it.' : 'Ready to move.'}${e.fire ? ` <b style="color:var(--bad)">On fire.</b> It loses ${R.FIRE.treant} health a turn until it is within ${R.BUILDINGS.moonwell.reach} tiles of a Moonwell or touches water.` : ''}${d.cantHurt ? ` Can\'t hurt ${R.DEMONS[d.cantHurt].name}s.` : ''}${d.move ? ` Walks ${d.move} tile a turn.` : ''}</p>`; }
+      else if (G.demons.includes(e)) { const d = R.DEMONS[e.type]; html += `<p><b>${d.name}</b> · ${e.hp}/${d.hp} health, ${d.atk} damage. Leaves ${d.shards} crystal shard${d.shards === 1 ? '' : 's'} when slain.${R.pressBonus(e) ? ` <b class="kill">The next troop you order onto it this turn deals ${R.pressBonus(e)} more damage.</b>` : ''}</p>`; }
+      else if (G.trees.includes(e)) { html += `<p><b>${['', 'Sapling', 'Young tree', 'Elder tree'][e.stage]}</b> · ${e.hp}/${R.TREE.hp[e.stage]} health. ${e.fire ? `<b style="color:var(--bad)">On fire.</b> It loses ${R.FIRE.damage} health a turn until it dies, and may set trees touching it alight.` : e.stage === 1 ? `Starts drinking in ${R.TREE.grow[1] - e.age} turn${R.TREE.grow[1] - e.age === 1 ? '' : 's'}.` : e.stage === 2 ? 'Drinks 1 corruption a turn from the tiles next to it.' : 'Drinks 2 corruption a turn from up to 2 tiles away, and seeds a sapling toward the corruption every 4 turns.'}</p>`; }
+      else if (G.rituals.includes(e)) { html += `<p><b>Ritual</b> · ${e.left} turn${e.left === 1 ? '' : 's'} left, priests ${e.hp}/${R.RITUAL.hp}.</p>`; }
+    }
+    box.innerHTML = html;
+    const acts = document.createElement('div'); acts.className = 'acts';
+    if (e && G.buildings.includes(e) && R.BUILDINGS[e.type].recruits && !ui.menu) { // the dock is already offering them
+      for (const type of R.BUILDINGS[e.type].recruits) {
+        const d = R.UNITS[type], p = R.recruitProblem(G, e.id, type);
+        const verb = { golem: 'Carve a', paladin: 'Swear in a' }[type] || 'Train';
+        const extra = { golem: ', takes dump blasts for buildings, never heals', paladin: `, ${d.atk + d.holyAtk} on holy ground while this Chapel stands` }[type] || '';
+        acts.appendChild(button(`${verb} ${d.name}`, `${R.costText(G, d.cost)} · ${d.hp} health, ${d.atk} damage${extra}, range ${d.range}${p ? ` · ${p}` : ''}`, () => train(e, type), { disabled: !!p }));
+      }
+    }
+    ui.peek = null;
+    if (!e && t.t !== 'water' && !R.isDump(G, x, y) && ui.mode !== 'build') { // the dock already offers the one being placed
+      const anyBuildable = R.FACTIONS[G.faction].buildings.some(b => !R.buildProblem(G, b, x, y) || /^Needs/.test(R.buildProblem(G, b, x, y) || ''));
+      if (anyBuildable) {
+        const s = known();
+        for (const type of R.FACTIONS[G.faction].buildings) {
+          const d = R.BUILDINGS[type], p = R.buildProblem(G, type, x, y);
+          if (p && /^Must /.test(p)) continue; // wrong terrain for this building
+          const why = p && !d.desc.includes(p) ? ` · ${p}` : '';
+          const spot = !p || /^Needs/.test(p) ? spotOf(s, type, x, y) : null;
+          const b = button(`Build ${d.name}`, `${R.costText(G, d.cost)} · ${d.desc}${why}${spot ? `<span class="gives">Here: ${spot.html}</span>` : ''}`, () => { const r = R.build(G, type, x, y); toast(r.ok ? `${d.name} built.` : r.msg, !r.ok); render(); }, { disabled: !!p });
+          if (spot) {
+            b.onpointerenter = e => { if (e.pointerType === 'mouse' && !play) { ui.peek = { type, x, y, p: spot }; draw(); } };
+            b.onpointerleave = () => { if (ui.peek) { ui.peek = null; draw(); } };
+          }
+          acts.appendChild(b);
+        }
+      } else {
+        const p = R.buildProblem(G, R.FACTIONS[G.faction].buildings.find(b => !R.BUILDINGS[b].req), x, y);
+        if (p) box.insertAdjacentHTML('beforeend', `<p>Can't build here: ${p.charAt(0).toLowerCase() + p.slice(1)}.</p>`);
+      }
+    }
+    if (acts.children.length) box.appendChild(acts);
+  }
+  // How a troop earns its step up, or what the step gave it.
+  function rankLine(u) {
+    const k = R.SKELETON;
+    if (u.type === 'spearman') return 'Slays a demon from holy ground to become a Templar.';
+    if (u.type === 'ironguard') return `Survives an eruption beside a dump of strength ${R.RANKS.ironguard.strength} or more to become a Runeguard.`;
+    if (u.type === 'warden') { const n = R.RANKS.warden.need - (u.earned || 0); return `Becomes a Moonwarden after ${n} more turn${n === 1 ? '' : 's'} within ${R.BUILDINGS.moonwell.reach} tiles of a Moonwell.`; }
+    if (u.type === 'runeguard') return 'No eruption can hurt him.';
+    if (u.type === 'skeleton') return R.isKnight(u) ? `Every blow against it does ${k.armour} less damage.` : `Draws 1 corruption out of its tile with each demon it slays, and becomes a Bone Knight at ${k.knightAt}.`;
+    return '';
+  }
+  function siegeLine() {
+    const g = G.siege, left = R.siegeLeft(G);
+    if (g.state === 'dormant') return 'It is guarded. Place a building, tree or ritual within 2 tiles of it and its defenders rise in 3 waves, the last led by the Demon Prince. It can\'t be cleansed until they all fall.';
+    if (g.state === 'broken') return 'Its defenders have fallen. Cleanse all nine tiles to win.';
+    if (g.wave < R.WAVES.length) return `The siege is on: wave ${g.wave + 1} of ${R.WAVES.length} rises ${g.next === 1 ? 'next turn' : `in ${g.next} turns`}. ${left} defender${left === 1 ? '' : 's'} on the field.`;
+    return `The siege is on: every wave has risen. Slay the last ${left} defender${left === 1 ? '' : 's'} to open the Scar.`;
+  }
+  function renderLog() {
+    $('log').innerHTML = G.log.slice(-14).reverse().map(l => `<li class="${l.tone}"><span class="t">T${l.turn}</span>${l.msg}</li>`).join('');
+  }
+  function renderTop() {
+    $('sTurn').textContent = G.turn;
+    const gain = R.income(G);
+    for (const [k, id] of [['c', 'sC'], ['stone', 'sStone'], ['wood', 'sWood'], ['food', 'sFood']]) {
+      const dry = G.buildings.some(b => R.BUILDINGS[b.type].prod?.[k] && turnsLeft(b) <= SOON);
+      $(id).textContent = G.res[k];
+      $(`${id}In`).textContent = `+${gain[k]}`;
+      $(`${id}In`).className = `gain${dry ? ' dry' : gain[k] ? '' : ' none'}`;
+      $(id).parentElement.title = `+${gain[k]} when you end the turn${k === 'c' ? ', plus shards from slain demons' : ''}${dry ? '. A building that brings this in is about to run out' : ''}`;
+    }
+    $('sScar').textContent = R.scarRemaining(G);
+    const n = R.turnsToSurge(G), g = G.siege;
+    $('sSurge').textContent = n === 1 ? 'next turn' : `${n} turns`;
+    $('sSurgeWrap').classList.toggle('warn', n <= 1);
+    $('sSurgeWrap').hidden = g.state === 'broken';
+    $('sSiege').textContent = g.state === 'dormant' ? 'guarded'
+      : g.state === 'broken' ? 'open'
+      : g.wave < R.WAVES.length ? `wave ${g.wave + 1}/${R.WAVES.length} ${g.next === 1 ? 'next turn' : `in ${g.next} turns`}`
+      : `${R.siegeLeft(G)} defender${R.siegeLeft(G) === 1 ? '' : 's'} left`;
+    $('sSiege').style.color = g.state === 'active' ? 'var(--bad)' : g.state === 'broken' ? 'var(--good)' : '';
+  }
+
+  // ---------- drawing ----------
+  function resize() {
+    const w = Math.min(canvas.parentElement.clientWidth - 16, 760);
+    T = Math.max(14, Math.floor(w / R.W));
+    dpr = window.devicePixelRatio || 1;
+    scaled.clear();
+    canvas.width = T * R.W * dpr; canvas.height = T * R.H * dpr;
+    canvas.style.width = `${T * R.W}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function targetsFor() {
+    const out = new Set();
+    if (ui.mode === 'move') R.moveTargets(G, ui.unitId).forEach(([x, y]) => out.add(R.idx(x, y)));
+    else if (ui.mode && ui.mode !== 'build') for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) if (!modeProblem(ui.mode, x, y)) out.add(R.idx(x, y));
+    return out;
+  }
+  const FLAME = ['...o...', '..oo...', '..ooo.o', 'o.oyo.o', 'ooyyooo', 'ooyyyoo', 'oyywyyo', 'oyywwyo', '.oywyo.'];
+  function flame(cx, cy, size) {
+    const p = Math.max(1, Math.round(T * 0.09 * size * dpr)) / dpr, x0 = cx - p * 3.5, y0 = cy + T * 0.32 * size - p * FLAME.length;
+    const lick = j => calm.matches || j > 5 ? 0 : Math.round(Math.sin(beat() * 1.1 + j * 0.9 + cx)); // the tips lean about, the heart stays
+    FLAME.forEach((row, j) => [...row].forEach((c, i) => {
+      if (c === '.') return;
+      ctx.fillStyle = { o: '#ff6a2a', y: '#ffd34d', w: '#fff6c9' }[c]; ctx.fillRect(x0 + (i + lick(j)) * p, y0 + j * p, p, p);
+    }));
+  }
+  const scaled = new Map(); // sprites shrunk to the size this screen needs
+  function sprite(name, w, h, white) {
+    const key = `${name} ${w} ${h}${white ? ' white' : ''}`;
+    if (scaled.has(key)) return scaled.get(key);
+    if (white) { // the same shape in white, for the moment a blow lands
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = w; c.height = h; g.drawImage(sprite(name, w, h), 0, 0);
+      g.globalCompositeOperation = 'source-atop'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+      scaled.set(key, c); return c;
+    }
+    let [x, y, sw, sh] = window.ART.at[name], src = sheet;
+    for (let last = false; !last;) { // halve step by step, so small sprites keep their outlines
+      last = sw <= w * 2;
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = last ? w : Math.ceil(sw / 2); c.height = last ? h : Math.ceil(sh / 2);
+      g.imageSmoothingQuality = 'high'; g.drawImage(src, x, y, sw, sh, 0, 0, c.width, c.height);
+      [src, x, y, sw, sh] = [c, 0, 0, c.width, c.height];
+    }
+    scaled.set(key, src); return src;
+  }
+  function ground(name, px, py) { ctx.drawImage(sprite(name, Math.round(T * dpr), Math.round(T * dpr)), px, py, T, T); }
+  function place(name, x, y, foot) { // where a sprite lands, in screen pixels
+    const [, , w, h] = window.ART.at[name], k = (SIZE[name] || 1) * T / Math.max(w, h) * dpr;
+    const dw = Math.max(1, Math.round(w * k)), dh = Math.max(1, Math.round(h * k));
+    return { dw, dh, left: Math.round((x + 0.5) * T * dpr - dw / 2), top: Math.max(0, Math.round((y + foot) * T * dpr - dh)) };
+  }
+  function stand(name, x, y, foot = 0.98, breath) { // a sprite standing on its tile; tall ones reach above it
+    const { left, top, dw, dh } = place(name, x, y, foot);
+    const img = sprite(name, dw, dh, flash);
+    if (!breath) ctx.drawImage(img, left / dpr, top / dpr, dw / dpr, dh / dpr);
+    else if (FLIES.has(name)) ctx.drawImage(img, left / dpr, Math.max(0, top - 2 * breath) / dpr, dw / dpr, dh / dpr);
+    else { // the chest sinks over legs that stay put
+      const waist = Math.round(dh * 0.6);
+      ctx.drawImage(img, 0, 0, dw, waist, left / dpr, (top + breath) / dpr, dw / dpr, waist / dpr);
+      ctx.drawImage(img, 0, waist, dw, dh - waist, left / dpr, (top + waist) / dpr, dw / dpr, (dh - waist) / dpr);
+    }
+  }
+
+  // ---------- idle life ----------
+  const BEAT = 125; // ms; everything idle moves in steps this long, like the frames of an old game
+  const FLIES = new Set(['imp', 'prince']);
+  // Which pixels are lights, by colour, and what they dim to.
+  const LIGHT = {
+    warm: [(r, g, b) => r > 190 && g > 95 && b < 150 && r > b + 80, '#7a3212'],
+    violet: [(r, g, b) => r > 95 && b > 100 && g < b - 30, '#2c0f42'],
+    cyan: [(r, g, b) => b > 130 && g > 130 && r < g - 25, '#12507a'],
+    gold: [(r, g, b) => r > 190 && g > 95 && b < 190 && r > b + 50, '#a85f12'],
+    green: [(r, g, b) => g > 170 && g > b + 25 && g >= r, '#3c6f2a'],
+  };
+  // What stirs on each thing rooted to its tile, in fractions of its sprite. lights: colour and box. moves: a way to move and the box it moves.
+  // smoke and motes: where they rise from. pace: how much faster than usual it all runs.
+  const LIFE = {
+    hold: { lights: [['warm', 0.3, 0.62, 0.8, 1]] },
+    lodge: { lights: [['warm', 0.2, 0.66, 0.95, 1]], moves: [['float', 0, 0, 1, 0.34]] },
+    mine: { lights: [['violet', 0.4, 0.55, 0.7, 0.74], ['warm', 0.5, 0.38, 0.65, 0.5]] },
+    barracks_d: { lights: [['warm', 0.1, 0.5, 0.36, 0.85], ['warm', 0.58, 0.5, 0.9, 0.85]], smoke: [0.36, 0.02] },
+    keep: { lights: [['warm', 0.25, 0.8, 0.75, 1]], moves: [['wave', 0.56, 0.03, 0.8, 0.15], ['wave', 0.19, 0.28, 0.3, 0.37], ['wave', 0.89, 0.28, 1, 0.37]] },
+    chapel: { lights: [['warm', 0.35, 0, 0.65, 0.24], ['warm', 0.15, 0.5, 0.85, 1]] },
+    tower: { lights: [['warm', 0.25, 0.35, 0.6, 0.5], ['warm', 0.25, 0.65, 0.5, 0.82]], moves: [['wave', 0.6, 0.02, 1, 0.13]] },
+    barracks_h: { lights: [['warm', 0.5, 0.66, 0.95, 0.9]], smoke: [0.76, 0.02] },
+    grove: { lights: [['warm', 0.3, 0.2, 0.7, 0.95], ['cyan', 0, 0.5, 1, 1]] },
+    seedhouse: { lights: [['warm', 0.55, 0.46, 0.75, 0.62], ['warm', 0.28, 0.58, 0.5, 0.82]], moves: [['sway', 0.25, 0, 0.75, 0.2]] },
+    circle: { lights: [['green', 0, 0, 1, 1]], motes: [0.52, 0.65, '#c9f59a'] },
+    moonwell: { lights: [['cyan', 0, 0.4, 1, 1]], moves: [['swing', 0.35, 0.28, 0.65, 0.42]], motes: [0.5, 0.5, '#9ff3ff'] },
+    athenaeum: { lights: [['warm', 0, 0.45, 1, 1], ['violet', 0.4, 0, 0.6, 0.16]] },
+    ossuary: { motes: [0.5, 0.6, '#c58bff'] },
+    scriptorium: { lights: [['warm', 0.05, 0.3, 0.47, 0.85]], smoke: [0.67, 0.02] },
+    spire: { lights: [['violet', 0.3, 0.3, 0.75, 0.9]], motes: [0.52, 0.1, '#d79bff'] },
+    quarry: { moves: [['swing', 0.65, 0.14, 0.89, 0.49]] },
+    lumber: { lights: [['warm', 0.3, 0.3, 0.45, 0.46]], smoke: [0.71, 0.02] },
+    farm: { lights: [['warm', 0.36, 0.27, 0.46, 0.38], ['warm', 0.33, 0.46, 0.48, 0.6], ['warm', 0.66, 0.46, 0.76, 0.58]], smoke: [0.68, 0.02] },
+    tree1: { lights: [['cyan', 0, 0, 1, 0.8]], moves: [['sway', 0, 0, 1, 0.85]] },
+    tree2: { lights: [['violet', 0, 0.1, 1, 0.75]], moves: [['sway', 0, 0, 1, 0.85]] },
+    tree3: { lights: [['violet', 0, 0.1, 1, 0.75]], moves: [['sway', 0, 0, 1, 0.8]] },
+    dump: { lights: [['violet', 0.1, 0, 0.9, 0.62]], moves: [['heave', 0.2, 0, 0.8, 0.55]], motes: [0.5, 0.1, '#c45be8'] },
+    erupting: { pace: 2, lights: [['violet', 0.1, 0.1, 0.9, 0.78]], moves: [['float', 0, 0, 1, 0.4]], motes: [0.5, 0.3, '#ff8a3d'] },
+    ritual: { lights: [['gold', 0.2, 0, 0.8, 0.66], ['gold', 0, 0.8, 1, 1]], moves: [['heave', 0, 0.48, 0.32, 0.92], ['heave', 0.68, 0.48, 1, 0.92]], motes: [0.5, 0.5, '#ffe58a'] },
+  };
+  function beat() { return calm.matches ? 0 : Math.floor(performance.now() / BEAT); }
+  // How far a chest has sunk, in screen pixels. Each id breathes in its own time.
+  function breathOf(id) { return calm.matches ? 0 : Math.round(Math.max(1, T * dpr * 0.08) * (0.5 - 0.5 * Math.cos((beat() + id * 5) / 14 * 2 * Math.PI))); }
+  function lightsOf(name, w, h, n) { // only the lit pixels of one light, in its dimmed colour
+    const key = `${name} ${w} ${h} light ${n}`;
+    if (scaled.has(key)) return scaled.get(key);
+    const [hue, x0, y0, x1, y1] = LIFE[name].lights[n], [lit, dim] = LIGHT[hue];
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = w; c.height = h; g.drawImage(sprite(name, w, h), 0, 0);
+    const d = g.getImageData(0, 0, w, h), p = d.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const x = i / 4 % w / w, y = Math.floor(i / 4 / w) / h;
+      p[i + 3] = p[i + 3] > 200 && x >= x0 && x < x1 && y >= y0 && y < y1 && lit(p[i], p[i + 1], p[i + 2]) ? 255 : 0;
+    }
+    g.putImageData(d, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = dim; g.fillRect(0, 0, w, h);
+    scaled.set(key, c); return c;
+  }
+  const FRAMES = 16; // in one swing there and back
+  function pad() { return Math.ceil(T * dpr * 0.12); } // room around a sprite for what leans out of it
+  // The sprite, or light n of it, with its moving parts at one frame of their swing.
+  function moved(name, w, h, frame, n) {
+    const key = `${name} ${w} ${h} frame ${frame} ${n}`;
+    if (scaled.has(key)) return scaled.get(key);
+    const m = pad(), c = document.createElement('canvas'), g = c.getContext('2d'), img = n === undefined ? sprite(name, w, h) : lightsOf(name, w, h, n);
+    c.width = w + 2 * m; c.height = h + 2 * m; g.translate(m, m); g.drawImage(img, 0, 0);
+    const a = Math.max(1, T * dpr * 0.07), swing = f => Math.sin((frame / FRAMES + f) * 2 * Math.PI), sunk = Math.round(a * (0.5 + 0.5 * swing(0)));
+    for (const [way, x0, y0, x1, y1] of LIFE[name].moves || []) {
+      const x = Math.round(x0 * w), y = Math.round(y0 * h), bw = Math.round(x1 * w) - x, bh = Math.round(y1 * h) - y;
+      g.clearRect(x, y, bw, bh);
+      const row = (r, dx) => g.drawImage(img, x, y + r, bw, 1, x + dx, y + r, bw, 1);
+      if (way === 'float') g.drawImage(img, x, y, bw, bh, x, y + sunk - Math.round(a / 2), bw, bh);
+      else if (way === 'heave') g.drawImage(img, x, y, bw, bh, x, y + sunk, bw, bh - sunk); // the foot stays, the top sinks
+      else if (way === 'wave') for (let q = 0; q < bw; q++) g.drawImage(img, x + q, y, 1, bh, x + q, y + Math.round(0.8 * a * q / bw * swing(-q / bw * 0.6)), 1, bh); // a flag, held at the pole
+      else if (way === 'sway') for (let r = 0; r < bh; r++) row(r, Math.round(a * ((bh - r) / bh) ** 1.4 * swing(0))); // rooted at the bottom
+      else for (let r = 0; r < bh; r++) row(r, Math.round(a * r / bh * swing(0))); // hung from the top
+    }
+    scaled.set(key, c); return c;
+  }
+  function alive(name, seed, x, y) { // a building, tree, dump or ritual, going about its business
+    if (flash || calm.matches) return stand(name, x, y);
+    const life = LIFE[name], t = (beat() + seed * 7) * (life.pace || 1), { left, top, dw, dh } = place(name, x, y, 0.98), m = pad();
+    const frame = life.moves ? t % FRAMES : 0;
+    const put = n => ctx.drawImage(moved(name, dw, dh, frame, n), (left - m) / dpr, (top - m) / dpr, (dw + 2 * m) / dpr, (dh + 2 * m) / dpr);
+    put();
+    (life.lights || []).forEach((_, n) => { // two slow waves out of step look like a flame, not a lamp switch
+      ctx.globalAlpha = 0.42 + 0.26 * Math.sin(t * 0.55 + n * 2) + 0.16 * Math.sin(t * 1.7 + n);
+      put(n);
+    });
+    const at = (fx, fy) => [(left + fx * dw) / dpr / T, (top + fy * dh) / dpr / T];
+    if (life.smoke) for (let i = 0; i < 4; i++) {
+      const q = (t / 24 + i / 4) % 1, [sx, sy] = at(...life.smoke);
+      ctx.globalAlpha = 0.85 * (1 - q); dot(sx + 0.2 * q + 0.04 * Math.sin(q * 9 + i), sy - 0.55 * q, 0.1 + 0.12 * q, '#d9d4e2');
+    }
+    if (life.motes) for (let i = 0; i < 5; i++) {
+      const q = (t / 20 + i / 5) % 1, [sx, sy] = at(life.motes[0], life.motes[1]);
+      ctx.globalAlpha = 1 - q; dot(sx + 0.28 * Math.sin(i * 2.4 + 1), sy - 0.6 * q, 0.1, life.motes[2]);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function base(x, y, fill, rim, r = 0.4) { // the coloured ground that shows whose side a figure is on
+    ctx.beginPath(); ctx.ellipse((x + 0.5) * T, (y + 0.82) * T, T * r, T * 0.17, 0, 0, Math.PI * 2);
+    ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = rim; ctx.lineWidth = Math.max(1, T * 0.05); ctx.stroke();
+  }
+  function hpBar(x, y, hp, max, w = T - 8) {
+    if (hp >= max) return;
+    ctx.fillStyle = '#000a'; ctx.fillRect(x * T + 4, y * T + 2, w, 3);
+    ctx.fillStyle = hp / max > 0.5 ? '#7fd18b' : hp / max > 0.25 ? '#e6c36a' : '#f07a7a';
+    ctx.fillRect(x * T + 4, y * T + 2, Math.max(1, w * hp / max), 3);
+  }
+  function letter(ch, cx, cy, size, color, edge) {
+    ctx.fillStyle = color; ctx.font = `700 ${size}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = Math.max(2, size * 0.28); ctx.lineJoin = 'round'; ctx.strokeText(ch, cx, cy + 0.5); }
+    ctx.fillText(ch, cx, cy + 0.5);
+  }
+  function countdown(x, y, turns, color) { // turns left, on a disc in the tile's top right corner
+    const r = T * 0.2, cx = (x + 1) * T - r, cy = y * T + r;
+    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    letter(String(turns), cx, cy, Math.round(T * 0.26), '#1a1410');
+  }
+  function draw() {
+    if (!sheet.complete) return; // onload draws
+    const G = board();
+    const st = FACTION_STYLE[G.faction];
+    const land = R.territory(G);
+    const rooted = new Set([...G.buildings, ...G.trees, ...G.dumps, ...G.rituals].map(o => R.idx(o.x, o.y)));
+    const over = []; // health bars and carried corruption, drawn above every sprite
+    const targets = targetsFor(), lens = ui.lens && !play;
+    ctx.clearRect(0, 0, T * R.W, T * R.H);
+    ctx.save();
+    if (play && play.shake) ctx.translate(...play.shake);
+    const fog = G.fog, vis = play ? play.vis : ui.vis;
+    const above = (id, f) => over.push(() => posed(id, f));
+    for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) {
+      const i = R.idx(x, y), px = x * T, py = y * T;
+      if (fog && !G.seen[i]) {
+        ctx.fillStyle = '#121018'; ctx.fillRect(px, py, T, T);
+        ctx.strokeStyle = 'rgba(255,255,255,0.03)'; ctx.lineWidth = 1; ctx.strokeRect(px + 0.5, py + 0.5, T - 1, T - 1);
+        continue;
+      }
+      const t = !fog || vis[i] ? R.tile(G, x, y) : { t: R.tile(G, x, y).t, c: G.mem[i], h: R.tile(G, x, y).h };
+      // peaks and pines are cleared where something stands rooted, so it reads cleanly
+      ground(t.t === 'plains' && (x * 7 + y * 13) % 9 === 0 ? 'plains2' : t.t !== 'water' && rooted.has(i) ? 'plains' : t.t, px, py);
+      if (t.c > 0 && !R.isDump(G, x, y)) {
+        ctx.globalAlpha = 0.5 + 0.08 * t.c; // the land still shows through
+        if (R.isScar(x, y)) { // one rift across nine tiles
+          const n = Math.round(T * 3 * dpr), k = n / 3;
+          ctx.drawImage(sprite('scar', n, n), (x - R.CENTER + 1) * k, (y - R.CENTER + 1) * k, k, k, px, py, T, T);
+        } else ground('corrupt', px, py);
+        ctx.globalAlpha = 1;
+        if (T >= 22 && !lens) letter(String(t.c), px + T * 0.85, py + T * 0.82, Math.round(T * 0.3), '#f0d2ff', 'rgba(40, 8, 54, 0.75)');
+      }
+      if (t.h > 0) { // holy ground glows gold, and counts down once it fades
+        ctx.fillStyle = `rgba(255, 214, 92, ${0.12 + 0.05 * t.h})`; ctx.fillRect(px, py, T, T);
+        if (t.h < R.HOLY.turns && T >= 22) {
+          ctx.fillStyle = '#4a3300'; ctx.font = `600 ${Math.round(T * 0.3)}px system-ui, sans-serif`;
+          ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText(String(t.h), px + T - 3, py + T - 1);
+        }
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)'; ctx.lineWidth = 1; ctx.strokeRect(px + 0.5, py + 0.5, T - 1, T - 1);
+      if (fog && !vis[i]) { ctx.fillStyle = 'rgba(14, 12, 20, 0.55)'; ctx.fillRect(px, py, T, T); }
+    }
+    if (lens) drawLens();
+    // your land's border
+    ctx.strokeStyle = 'rgba(230, 195, 106, 0.85)'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) {
+      if (!land.has(R.idx(x, y))) continue;
+      const out = (nx, ny) => nx < 0 || ny < 0 || nx >= R.W || ny >= R.H || !land.has(R.idx(nx, ny));
+      if (out(x, y - 1)) { ctx.moveTo(x * T, y * T + 1); ctx.lineTo(x * T + T, y * T + 1); }
+      if (out(x, y + 1)) { ctx.moveTo(x * T, y * T + T - 1); ctx.lineTo(x * T + T, y * T + T - 1); }
+      if (out(x - 1, y)) { ctx.moveTo(x * T + 1, y * T); ctx.lineTo(x * T + 1, y * T + T); }
+      if (out(x + 1, y)) { ctx.moveTo(x * T + T - 1, y * T); ctx.lineTo(x * T + T - 1, y * T + T); }
+    }
+    ctx.stroke();
+    // the Scar
+    const open = G.siege.state === 'broken';
+    ctx.save(); ctx.setLineDash(open ? [] : [5, 4]); ctx.strokeStyle = open ? '#7fd18b' : '#ff5a6a'; ctx.lineWidth = 2;
+    ctx.strokeRect((R.CENTER - 1) * T + 1, (R.CENTER - 1) * T + 1, 3 * T - 2, 3 * T - 2); ctx.restore();
+    // the dump
+    for (const d of G.dumps) {
+      const cx = d.x * T + T / 2, cy = d.y * T + T / 2;
+      const soon = d.pile > 0 && d.erupt === 1;
+      posed('dump', () => alive(soon ? 'erupting' : 'dump', d.x + d.y, d.x, d.y), d);
+      if (soon || d.full) { // red when it is about to erupt, dashed once it takes no more
+        ctx.save(); if (!soon) ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = soon ? '#ff4a5e' : '#d9b3e8'; ctx.lineWidth = 2; ctx.strokeRect(d.x * T + 1.5, d.y * T + 1.5, T - 3, T - 3); ctx.restore();
+      }
+      letter(String(d.pile), cx, cy + T * 0.18, Math.round(T * 0.4), d.full ? '#d9b3e8' : '#ffe6ff', '#2a0c38');
+      if (d.pile > 0) {
+        countdown(d.x, d.y, d.erupt, soon ? '#ff4a5e' : '#e6c36a');
+      }
+    }
+    if (!play) drawSpots();
+    // targets for the current action
+    for (const i of targets) {
+      const x = i % R.W, y = Math.floor(i / R.W);
+      if (!lens) { ctx.fillStyle = 'rgba(143, 211, 255, 0.28)'; ctx.fillRect(x * T, y * T, T, T); } // under the lens, only an outline, so the danger still shows
+      ctx.strokeStyle = 'rgba(143, 211, 255, 0.9)'; ctx.lineWidth = lens ? 2.5 : 1.5; ctx.strokeRect(x * T + 1.5, y * T + 1.5, T - 3, T - 3);
+    }
+    // trees
+    for (const tr of G.trees) {
+      const cx = tr.x * T + T / 2, cy = tr.y * T + T / 2;
+      posed(tr.id, () => alive('tree' + tr.stage, tr.id, tr.x, tr.y));
+      if (tr.fire) { // beside a troop standing on the tree, so both show
+        const shared = G.units.some(u => u.x === tr.x && u.y === tr.y);
+        above(tr.id, () => (shared ? flame(cx - T * 0.3, cy + T * 0.2, 0.7) : flame(cx, cy, 1)));
+      }
+      above(tr.id, () => hpBar(tr.x, tr.y, tr.hp, R.TREE.hp[tr.stage]));
+    }
+    // the chain of linked Chapels
+    ctx.strokeStyle = 'rgba(255, 232, 160, 0.9)'; ctx.lineWidth = 2; ctx.beginPath();
+    for (const [c, from] of R.chapelLinks(G)) { ctx.moveTo(from.x * T + T / 2, from.y * T + T / 2); ctx.lineTo(c.x * T + T / 2, c.y * T + T / 2); }
+    ctx.stroke();
+    // buildings
+    for (const b of G.buildings) {
+      posed(b.id, () => alive(b.type, b.id, b.x, b.y));
+      above(b.id, () => hpBar(b.x, b.y, b.hp, R.BUILDINGS[b.type].hp));
+    }
+    // rituals
+    for (const r of G.rituals) {
+      posed(r.id, () => alive('ritual', r.id, r.x, r.y));
+      above(r.id, () => countdown(r.x, r.y, r.left, '#fff3c4'));
+      above(r.id, () => hpBar(r.x, r.y, r.hp, R.RITUAL.hp, T * 0.58 - 4)); // short, to clear the countdown
+    }
+    // troops
+    for (const u of G.units) posed(u.id, () => {
+      const spent = u.moved && !(play ? 0 : foes(u).length); // nothing left to do this turn
+      const cx = u.x * T + T / 2, cy = u.y * T + T / 2;
+      const ranked = R.isKnight(u) || Object.values(R.RANKS).some(k => k.to === u.type);
+      base(u.x, u.y, spent ? 'rgba(20, 16, 28, 0.55)' : st.light, ranked ? '#ffcf5a' : '#fff');
+      ctx.globalAlpha = spent ? 0.65 : 1;
+      stand(R.isKnight(u) ? 'skeletonBig' : u.type, u.x, u.y, 0.94, spent ? 0 : breathOf(u.id)); // one that is done stands still
+      ctx.globalAlpha = 1;
+      if (ranked) { // a gold star for a troop that earned its rank
+        const sx = cx - T * 0.27, sy = cy - T * 0.25; ctx.beginPath();
+        for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = T * (i % 2 ? 0.09 : 0.2); ctx.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr); }
+        ctx.closePath(); ctx.fillStyle = '#ffcf5a'; ctx.fill(); ctx.strokeStyle = '#4a3300'; ctx.lineWidth = 1; ctx.stroke();
+      }
+      if (ui.guard.has(u.id)) { // a shield for a troop on guard
+        const gx = cx - T * 0.3, gy = cy + T * 0.2, r = T * 0.15;
+        ctx.beginPath(); ctx.moveTo(gx - r, gy - r); ctx.lineTo(gx + r, gy - r); ctx.lineTo(gx + r, gy + r * 0.3); ctx.lineTo(gx, gy + r * 1.4); ctx.lineTo(gx - r, gy + r * 0.3); ctx.closePath();
+        ctx.fillStyle = '#8fd3ff'; ctx.fill(); ctx.strokeStyle = '#10212e'; ctx.lineWidth = Math.max(1, T * 0.04); ctx.stroke();
+      }
+      if (u.fire) flame(cx + T * 0.27, cy - T * 0.2, 0.7);
+      if (u.carry) above(u.id, () => { // the corruption it carries
+        const bx = cx + T * 0.27, by = cy + T * 0.26;
+        ctx.fillStyle = '#6b2a86'; ctx.beginPath(); ctx.arc(bx, by, T * (u.carry > 9 ? 0.24 : 0.19), 0, Math.PI * 2); ctx.fill();
+        letter(String(u.carry), bx, by, Math.round(T * (u.carry > 9 ? 0.26 : 0.28)), '#f2c9ff');
+      });
+      above(u.id, () => hpBar(u.x, u.y, u.hp, R.maxHp(u)));
+    });
+    // demons
+    for (const d of G.demons) posed(d.id, p => {
+      if (fog && !vis[R.idx(Math.round(d.x + (p.dx || 0)), Math.round(d.y + (p.dy || 0)))]) return;
+      base(d.x, d.y, 'rgba(224, 52, 84, 0.8)', d.siege ? '#ffcf5a' : '#4a0716', d.type === 'prince' ? 0.6 : 0.4);
+      stand(d.type, d.x, d.y, 0.94, breathOf(d.id));
+      above(d.id, () => hpBar(d.x, d.y, d.hp, R.DEMONS[d.type].hp));
+    });
+    for (const f of over) f();
+    if (play) for (const f of play.fx) f();
+    // demons the chosen troop can hit
+    if (!play && ui.mode === 'move') for (const d of foes(G.units.find(u => u.id === ui.unitId))) {
+      ctx.fillStyle = 'rgba(255, 74, 94, 0.22)'; ctx.fillRect(d.x * T, d.y * T, T, T);
+      ctx.strokeStyle = '#ff4a5e'; ctx.lineWidth = Math.max(2, T * 0.08); ctx.strokeRect(d.x * T + 2, d.y * T + 2, T - 4, T - 4);
+    }
+    // demons opened up by an attack this turn, and what the next ordered one adds
+    if (!play) for (const d of G.demons) if (R.pressBonus(d) && (!fog || vis[R.idx(d.x, d.y)])) {
+      const bx = (d.x + 0.76) * T, by = (d.y + 0.26) * T;
+      ctx.fillStyle = '#7fd18b'; ctx.beginPath(); ctx.arc(bx, by, T * 0.24, 0, Math.PI * 2); ctx.fill();
+      letter(`+${R.pressBonus(d)}`, bx, by, Math.round(T * 0.3), '#0f2414');
+    }
+    // siege countdown on the Scar's corner
+    if (G.siege.state === 'active' && G.siege.wave < R.WAVES.length) {
+      const bx = (R.CENTER + 2) * T - 2, by = (R.CENTER - 1) * T + 2, br = T * 0.24, soon = G.siege.next === 1;
+      ctx.fillStyle = soon ? '#ff4a5e' : '#e6c36a'; ctx.beginPath(); ctx.arc(bx - br, by + br, br, 0, Math.PI * 2); ctx.fill();
+      letter(String(G.siege.next), bx - br, by + br, Math.round(T * 0.3), '#1a1410');
+    }
+    if (lens) drawDamage();
+    if (!play) drawPreview();
+    // selection
+    if (ui.sel) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+      ctx.strokeRect(ui.sel[0] * T + 1.5, ui.sel[1] * T + 1.5, T - 3, T - 3);
+    }
+    ctx.restore();
+  }
+
+  // ---------- animation ----------
+  // The rules settle a whole turn at once. They hand over the board as it stood before each phase and what then happened,
+  // and this plays the phases back on those copies. The real game state is already at the end of the turn.
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  // What a fighter shoots, by colour. Everyone else walks up and strikes.
+  const SHOT = { archer: '#f7e7b8', warden: '#b8f29a', moonwarden: '#cfd8ff', thunderer: '#ffb14d', lich: '#8dff6a', hold: '#ffb14d', keep: '#f7e7b8', tower: '#f7e7b8', grove: '#b8f29a', athenaeum: '#d79bff', spire: '#d79bff' };
+  const FIREBALL = '#ff7a2a';
+  function board() { return play ? play.view : G; }
+  // Draws a figure where the animation has it. A figure that is blinking out is skipped.
+  function posed(id, f, at) {
+    const p = (play && play.pose.get(at ? `${id} ${at.x} ${at.y}` : id)) || {};
+    if (p.hide) return;
+    ctx.save(); ctx.translate(Math.round((p.dx || 0) * T * dpr) / dpr, Math.round((p.dy || 0) * T * dpr) / dpr);
+    flash = !!p.white; f(p); flash = false; ctx.restore();
+  }
+  function pose(id, p) { play.pose.set(id, { ...play.pose.get(id), ...p }); }
+  function find(id) { const v = play.view; for (const l of [v.units, v.demons, v.buildings, v.trees, v.rituals]) { const e = l.find(e => e.id === id); if (e) return e; } }
+  function sees(x, y) { return !play.view.fog || play.vis[R.idx(x, y)]; }
+  // Runs show(0 to 1) from `at` for `len` ms, then end().
+  function cue(at, len, show, end) { play.cues.push({ at, until: at + len, len, show, end }); }
+  function dot(x, y, size, color) { const s = Math.max(2, Math.round(size * T)); ctx.fillStyle = color; ctx.fillRect(Math.round(x * T - s / 2), Math.round(y * T - s / 2), s, s); }
+
+  function playBack(phases) { play = { phases }; nextPhase(performance.now()); }
+  function nextPhase(now) {
+    const p = play.phases.shift();
+    if (!p) return settle();
+    if (p.kind !== 'walk') p.board.units.forEach(u => { u.moved = false; }); // no one is dimmed while fighting
+    Object.assign(play, { view: p.board, vis: R.visibility(p.board), cues: [], pose: new Map(), hits: new Map(), fx: [], shake: null, start: now });
+    SCENES[p.kind](p.what);
+    play.raf = requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    const t = now - play.start;
+    play.pose.clear(); play.fx = []; play.shake = null;
+    for (;;) { // ends run in order, even when a slow frame passes several, and may add cues
+      const c = play.cues.filter(c => c.until <= t).sort((a, b) => a.until - b.until)[0];
+      if (!c) break;
+      play.cues.splice(play.cues.indexOf(c), 1);
+      if (c.end) c.end(c.until);
+    }
+    if (!play.cues.length) return nextPhase(now);
+    for (const c of play.cues) if (t >= c.at) c.show((t - c.at) / c.len);
+    if ($('battle').hidden) draw();
+    play.raf = requestAnimationFrame(tick);
+  }
+  function settle() { cancelAnimationFrame(play.raf); $('battle').hidden = true; play = null; finish(); }
+
+  function burst(at, x, y, color, n = 7) {
+    if (!sees(x, y)) return;
+    cue(at, 240, k => play.fx.push(() => { for (let i = 0; i < n; i++) { const a = i * 2.4, r = 0.12 + 0.42 * k; dot(x + 0.5 + Math.cos(a) * r, y + 0.5 + Math.sin(a) * r, 0.12 * (1 - k), color); } }));
+  }
+  function hurt(at, id, dmg) {
+    const e = find(id);
+    if (!e) return;
+    e.hp -= dmg;
+    const side = [0, 0.5, -0.5][(play.hits.set(id, (play.hits.get(id) || 0) + 1).get(id) - 1) % 3]; // so several blows on one target stay readable
+    cue(at, 110, () => pose(id, { white: true }));
+    if (sees(e.x, e.y)) cue(at, 600, k => play.fx.push(() => letter(`-${dmg}`, (e.x + 0.5 + side) * T, (e.y + 0.35 - 0.45 * k) * T, Math.max(11, Math.round(T * 0.42)), '#fff', '#8a1020')));
+    if (e.hp <= 0) cue(at + 110, 300, k => pose(id, { hide: Math.floor(k * 6) % 2 === 1 }), () => {
+      for (const l of ['units', 'demons', 'buildings', 'trees', 'rituals']) play.view[l] = play.view[l].filter(o => o !== e);
+    });
+  }
+  function attack(at, h) {
+    const by = find(h.by), to = find(h.to);
+    if (!by || !to) return;
+    const dx = to.x - by.x, dy = to.y - by.y, far = R.dist(by.x, by.y, to.x, to.y), shot = SHOT[by.type];
+    const land = t => {
+      hurt(t, h.to, h.dmg);
+      burst(t, to.x, to.y, shot || '#fff2c0');
+    };
+    if (!shot) { // step in, strike, step back
+      cue(at, 260, k => { const r = 0.45 * Math.sin(Math.PI * k) / Math.max(1, far); pose(h.by, { dx: dx * r, dy: dy * r }); });
+      cue(at, 120, () => {}, land);
+      return;
+    }
+    cue(at, 90, k => pose(h.by, { dx: -dx / Math.max(1, far) * 0.08 * (1 - k), dy: -dy / Math.max(1, far) * 0.08 * (1 - k) })); // recoil
+    cue(at, 90 + 45 * far, k => play.fx.push(() => {
+      for (let i = 3; i >= 0; i--) { const q = Math.max(0, k - i * 0.09); dot(by.x + 0.5 + dx * q, by.y + 0.4 + dy * q, 0.17 - i * 0.03, i ? shot : '#fff'); }
+    }), land);
+  }
+
+  const stages = {};
+  for (const name of ['ridge', 'plains', 'forest', 'scar', 'shore']) {
+    stages[name] = new Image();
+    stages[name].src = window.ART[name];
+  }
+  // Grip and weapon outlines in the original sprite's pixels. Pivot the weapon separately from the body.
+  const weapons = {
+    spearman: [15, 53, 'M0 0H21V42L19 60V96H0Z'],
+    templar: [18, 47, 'M0 0H28L21 33V90H15V35H0Z'],
+    ironguard: [14, 46, 'M0 0H37V30L21 41V71H0Z'],
+    runeguard: [19, 48, 'M0 0H38V39H23V77H0Z'],
+    paladin: [29, 57, 'M0 0H48V30L34 44V84H25V42H0Z'],
+    skeleton: [9, 56, 'M0 51L13 48L38 83L25 76L0 58Z'],
+    skeletonBig: [13, 55, 'M0 48L16 51L39 85L23 75L0 56Z'],
+  };
+  const demonMoves = {
+    imp: { name: 'Diving claws', color: '#ff8981' },
+    fiend: { name: 'Ground smash', color: '#ffad56' },
+    horror: { name: 'Hellfire', color: FIREBALL },
+    prince: { name: 'Infernal cleave', color: '#ff405b' },
+  };
+  function duel({ by, to, dmg = 0, fire }, at = 0, progress = '') {
+    const u = find(by), d = find(to), shot = SHOT[u.type], demon = demonMoves[u.type];
+    const panel = $('battle'), g = panel.querySelector('canvas').getContext('2d');
+    const bonus = R.pressBonus(d);
+    const target = R.DEMONS[d.type] || R.BUILDINGS[d.type] || (R.UNITS[d.type] ? { name: R.unitName(d), hp: R.maxHp(d) } :
+      d.stage ? { name: ['', 'Sapling', 'Young tree', 'Elder tree'][d.stage], hp: R.TREE.hp[d.stage] } : { name: 'Ritual', hp: R.RITUAL.hp });
+    const defender = d.stage ? `tree${d.stage}` : d.type ? spriteOf(d) : 'ritual';
+    const terrain = R.tile(play.view, d.x, d.y).t;
+    const backdrop = R.isScar(d.x, d.y) ? stages.scar : terrain === 'mountain' ? stages.ridge :
+      terrain === 'forest' ? stages.forest : R.touchesWater(play.view, d.x, d.y) ? stages.shore : stages.plains;
+    const kind = spriteOf(u), weapon = weapons[kind];
+    const blade = weapon && new Path2D(weapon[2]);
+    const heroic = kind === 'paladin' || kind === 'runeguard' || kind === 'golem';
+    const tint = demon?.color || shot || (heroic ? '#ffbf38' : kind === 'treant' ? '#b0ee67' : kind === 'colossus' || kind === 'skeletonBig' ? '#d59aff' : '#ffebaf');
+    g.imageSmoothingEnabled = false;
+    function fighter(name, x, lift, tilt, white, swing = 0, reach = 0) {
+      const [, , w, h] = window.ART.at[name], scale = 126 * (SIZE[name] || 1) / Math.max(w, h);
+      g.save(); g.translate(Math.round(x), 253);
+      g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(0, 0, w * scale * 0.45, 8, 0, 0, 7); g.fill();
+      g.translate(0, -Math.round(lift)); g.rotate(tilt);
+      if (demon) g.scale(-1, 1); // the stage is mirrored, but the sprites still face their opponents
+      if (name === 'imp' || name === 'fiend' || name === 'horror') g.scale(-1, 1);
+      const img = sprite(name, w, h, white);
+      g.scale(scale, scale); g.translate(-w / 2, -h);
+      if (blade && name === kind && (swing || reach)) {
+        const body = new Path2D(blade); body.rect(0, 0, w, h);
+        g.save(); g.clip(body, 'evenodd'); g.drawImage(img, 0, 0); g.restore();
+        const [px, py] = weapon;
+        g.translate(px + reach, py); g.rotate(swing); g.translate(-px, -py);
+        g.clip(blade);
+      }
+      g.drawImage(img, 0, 0);
+      g.restore();
+    }
+    function stats(x, name, hp, max, color) {
+      g.fillStyle = '#fff4db'; g.font = 'bold 24px Georgia'; g.textAlign = 'left'; g.fillText(name, x, 31, 176);
+      g.fillStyle = color; g.font = 'bold 21px monospace'; g.textAlign = 'right'; g.fillText(`${hp}/${max}`, x + 252, 31);
+      g.fillStyle = '#544050'; g.fillRect(x, 42, 252, 8);
+      g.fillStyle = color; g.fillRect(x, 42, Math.round(252 * hp / max), 8);
+    }
+    // Let the player read the matchup before the wind-up. All attacks land at t = 0.
+    const impact = 1200, duration = impact + 860;
+    cue(at, duration, k => {
+      // Earlier attacks in this queue have now updated the replay's health.
+      const left = Math.max(0, d.hp - dmg);
+      const t = k * duration - impact, ramp = (start, span) => Math.min(1, Math.max(0, (t - start) / span));
+      panel.hidden = false;
+      panel.style.opacity = Math.min(ramp(-impact, 90), 1 - ramp(730, 130));
+      g.fillStyle = '#28192e'; g.fillRect(0, 0, 640, 320);
+      if (backdrop.naturalWidth) g.drawImage(backdrop, 0, 0);
+      g.save();
+      if (demon) { g.translate(640, 0); g.scale(-1, 1); }
+      const rush = ramp(-360, 360) ** 2 - Math.sqrt(ramp(120, 380));
+      const wind = Math.sin(Math.PI * ramp(-520, 280));
+      const kick = Math.sin(Math.PI * ramp(0, 340));
+      const swing = ramp(-210, 210) - ramp(90, 300), leap = Math.sin(Math.PI * ramp(-390, 390));
+      const x = 138 - 17 * wind + 252 * rush;
+      g.save();
+      if (!left) g.globalAlpha = 1 - ramp(220, 320);
+      const recoil = R.BUILDINGS[d.type] || !d.type ? 0.15 * kick : kick;
+      fighter(defender, 500 + 28 * recoil, 9 * recoil, 0.23 * recoil, t >= 0 && t < 80);
+      g.restore();
+      switch (kind) {
+        case 'imp':
+          fighter(kind, x + 39 * rush, 75 * leap + 12 * wind, 0.55 * swing - 0.24 * wind);
+          if (t > -90 && t < 220) {
+            g.strokeStyle = tint; g.lineWidth = 5; g.globalAlpha = 1 - ramp(40, 180);
+            for (let i = 0; i < 3; i++) {
+              g.beginPath(); g.moveTo(419 + 15 * i, 130); g.lineTo(419 + 15 * i + 62 * ramp(-90, 140), 130 + 98 * ramp(-90, 140)); g.stroke();
+            }
+          }
+          break;
+        case 'fiend':
+          fighter(kind, x, 56 * leap, 0.48 * swing - 0.3 * wind);
+          if (t >= 0 && t < 360) {
+            const q = ramp(0, 360);
+            g.strokeStyle = tint; g.lineWidth = 7 * (1 - q); g.beginPath(); g.ellipse(454, 249, 152 * q, 19 * q, 0, 0, 7); g.stroke();
+            g.fillStyle = '#613637';
+            for (let i = -5; i <= 5; i++) g.fillRect(450 + i * 30 * q, 245 - (35 + 38 * Math.abs(Math.sin(i))) * Math.sin(Math.PI * q), 10, 9);
+          }
+          break;
+        case 'horror':
+          fighter(kind, 138 + 38 * swing, 14 * wind, 0.3 * swing - 0.24 * wind);
+          if (t > -350 && t < 300) {
+            g.shadowColor = FIREBALL; g.shadowBlur = 9;
+            for (let i = 0; i < 72; i++) {
+              const q = (t + 350 - 4 * i) / 350;
+              if (q < 0 || q > 1) continue;
+              const drift = Math.sin(i * 2.4) * q, size = 5 + 10 * (1 - Math.abs(drift));
+              g.fillStyle = Math.abs(drift) > 0.42 ? '#ff4917' : i % 3 ? '#ffab29' : '#fff4a4';
+              g.fillRect(194 + 286 * q, 166 + 12 * q + 47 * drift, size * 1.6, size);
+            }
+            g.shadowBlur = 0;
+          }
+          break;
+        case 'prince':
+          fighter(kind, x - 67 * rush, 5 * leap, 0.23 * swing - 0.12 * wind);
+          if (t > -200 && t < 300) {
+            g.globalAlpha = 1 - ramp(40, 260);
+            for (const [width, color] of [[28, tint], [13, '#ff9728'], [5, '#fff7b6']]) {
+              g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+              g.arc(345, 95, 167, 0, 1.55 * ramp(-200, 270)); g.stroke();
+            }
+          }
+          break;
+        case 'spearman': fighter(kind, x, 0, 0.12 * rush, false, 1.4 * swing, 29 * swing); break;
+        case 'templar': fighter(kind, x, 15 * leap, 0.2 * rush, false, 1.2 * swing, 34 * swing); break;
+        case 'ironguard': fighter(kind, x, 28 * leap, 0.27 * rush, false, 1.8 * swing - wind, 45 * swing); break;
+        case 'runeguard': fighter(kind, x, 0, 0.33 * rush, false, 1.1 * swing - wind, 48 * swing); break;
+        case 'paladin': fighter(kind, x, 50 * leap, 0.19 * rush, false, 1.7 * swing - 0.7 * wind, 62 * swing); break;
+        case 'skeleton': fighter(kind, x + 26 * rush, 12 * leap, 0.29 * rush, false, -1.54 * swing, 42 * swing); break;
+        case 'skeletonBig': fighter(kind, x + 20 * rush, 0, 0.16 * rush, false, -2.5 * wind - 0.6 * swing, 50 * swing); break;
+        case 'treant': fighter(kind, 138 + 48 * rush, 0, 0.42 * swing - 0.24 * wind); break;
+        case 'golem': fighter(kind, x - 39 * rush, 46 * leap, 0.45 * rush - 0.15 * wind); break;
+        case 'colossus': fighter(kind, x, 10 * leap, 0.49 * rush - 0.28 * wind); break;
+        case 'thunderer': fighter(kind, 138 - 33 * Math.sin(Math.PI * ramp(-190, 340)), 0, -0.16 * swing); break;
+        case 'lich': fighter(kind, 138, 31 * Math.sin(Math.PI * ramp(-520, 840)), 0.13 * swing); break;
+        case 'warden': fighter(kind, 138 + 27 * swing, 44 * Math.sin(Math.PI * ramp(-520, 620)), -0.28 * wind); break;
+        case 'moonwarden': fighter(kind, 138, 18 * Math.sin(Math.PI * ramp(-520, 780)), -0.1 * wind); break;
+        default: fighter(kind, 138 - 9 * wind, 0, -0.14 * wind);
+      }
+      if (t >= -300 && t < 340) {
+        g.save(); g.fillStyle = tint;
+        if (kind === 'treant' || kind === 'colossus' || kind === 'golem') {
+          // Roots surge along the ground; bone and stone erupt outwards on impact.
+          const roots = kind === 'treant';
+          for (let i = 0; i < 8; i++) {
+            const rise = Math.sin(Math.PI * ramp(roots ? -300 + i * 37 : -60 + i * 15, 260));
+            const at = roots ? 230 + i * 39 : 395 + i * 22;
+            g.fillStyle = roots ? '#553321' : kind === 'golem' ? '#4c3b50' : '#653d77';
+            const high = rise * (i % 2 ? 87 : 52);
+            g.beginPath(); g.moveTo(at, 255); g.lineTo(at + 24, 255 - high); g.lineTo(at + 20, 255); g.fill();
+            g.fillStyle = roots ? tint : kind === 'golem' ? '#ffb52c' : '#fff3ce';
+            g.beginPath(); g.moveTo(at + 24, 255 - high); g.lineTo(at + 18, 255); g.lineTo(at + 10, 255); g.fill();
+          }
+        } else if (kind === 'paladin' || kind === 'templar') {
+          const beam = Math.sin(Math.PI * ramp(-140, 380));
+          g.globalAlpha = beam * 0.42;
+          for (const w of [70, 32, 12]) g.fillRect(490 - w * beam / 2, 62, w * beam, 194);
+          g.fillStyle = '#fff'; g.fillRect(446, 146, 88, 8);
+        } else if (kind === 'runeguard' || kind === 'skeletonBig') {
+          g.strokeStyle = tint; g.lineWidth = 5;
+          g.translate(482, 186); g.rotate(t / 180); g.globalAlpha = Math.sin(Math.PI * ramp(-220, 520));
+          for (let i = 0; i < 3; i++) { g.rotate(Math.PI / 3); g.strokeRect(-48, -48, 96, 96); }
+        }
+        g.restore();
+      }
+      const flight = kind === 'thunderer' ? 190 : kind === 'lich' ? 440 : 300;
+      if (shot && t >= -flight && t < 0) {
+        const q = ramp(-flight, flight);
+        const start = { lich: 150, thunderer: 187, moonwarden: 148, warden: 157, archer: 166 }[kind];
+        const arc = kind === 'warden' ? 44 : kind === 'thunderer' ? 0 : 13;
+        g.save(); g.translate(186 + 290 * q, start + (186 - start) * q - arc * Math.sin(Math.PI * q));
+        g.fillStyle = shot;
+        if (kind === 'lich') {
+          g.shadowBlur = 16; g.shadowColor = shot;
+          for (let i = 0; i < 9; i++) {
+            g.fillRect(-i * 8, Math.sin(q * 12 - i) * 13, 9, 9);
+          }
+          g.beginPath(); g.arc(0, 0, 15, 0, 2 * Math.PI); g.fill();
+          g.fillStyle = '#fff'; g.fillRect(-6, -6, 12, 12);
+        } else if (kind === 'thunderer') {
+          for (let i = 0; i < 6; i++) {
+            g.globalAlpha = 1 - i / 6; g.fillRect(-10 * i, i - 9, 18 - 2 * i, 18 - 2 * i);
+          }
+          g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(4, -5, 10, 10);
+        } else {
+          g.rotate((186 - start - arc * Math.PI * Math.cos(Math.PI * q)) / 290);
+          g.strokeStyle = '#291931'; g.lineWidth = 3;
+          g.beginPath(); g.moveTo(10, 0);
+          for (const side of [1, -1]) {
+            g.lineTo(-7, 8 * side); g.lineTo(-5, 2 * side); g.lineTo(-44, 2 * side);
+            g.lineTo(-50, 7 * side); g.lineTo(-62, 7 * side); g.lineTo(-56, 0);
+            if (side === 1) g.moveTo(10, 0);
+          }
+          g.stroke(); g.fill();
+          if (kind === 'moonwarden') {
+            g.strokeStyle = '#e8faff'; g.shadowBlur = 9; g.shadowColor = '#8dcfff'; g.lineWidth = 6;
+            g.beginPath(); g.arc(-14, 0, 30, -1.3, 1.3); g.stroke();
+          }
+        }
+        g.restore();
+      }
+      if (t >= 0 && t < 340) {
+        const q = ramp(0, 340);
+        g.save(); g.translate(474, 186); g.globalAlpha = 1 - q;
+        for (let i = 0; i < 15; i++) {
+          g.rotate(2 * Math.PI / 15); g.fillStyle = i % 2 ? '#fff6c5' : tint;
+          g.fillRect(80 * q, -3, (i % 3 ? 42 : 82) * (1 - q), 6);
+        }
+        g.restore();
+      }
+      g.restore();
+      if (t >= 0 && dmg) {
+        g.textAlign = 'center'; g.font = 'bold 48px Georgia'; g.lineWidth = 7;
+        const y = 137 - 28 * Math.sqrt(ramp(0, 390)), hitX = demon ? 231 : 409;
+        g.strokeStyle = '#3e1125'; g.strokeText(`−${dmg}`, hitX, y);
+        g.fillStyle = '#fff7cc'; g.fillText(`−${dmg}`, hitX, y);
+      }
+      g.fillStyle = '#100c1ae0'; g.fillRect(0, 0, 640, 62); g.fillRect(0, 272, 640, 48);
+      stats(demon ? 368 : 20, demon ? R.DEMONS[kind].name : R.unitName(u), u.hp, demon ? R.DEMONS[kind].hp : R.maxHp(u), demon ? '#ff8581' : '#91dcff');
+      stats(demon ? 20 : 368, target.name, Math.round(d.hp - (d.hp - left) * ramp(0, 260)), target.hp, demon ? '#91dcff' : '#ff8581');
+      g.fillStyle = '#f8d48a'; g.textAlign = 'center'; g.font = 'bold 24px Georgia'; g.fillText(progress || '◆', 320, 39, 82);
+      const label = demon ? demon.name : bonus ? `Follow-up  +${bonus}` : shot ? 'Ranged attack' : 'Melee attack';
+      const result = !left ? `${target.name} ${R.BUILDINGS[d.type] || !d.type ? 'destroyed' : 'slain'}` : fire ? `${target.name} ignited` : label;
+      g.textAlign = 'left'; g.fillText(t > 260 ? result : label, 20, 304, 440);
+      g.textAlign = 'right'; g.font = '20px system-ui'; g.fillStyle = '#e3d9ca'; g.fillText(progress ? 'Tap to skip all' : 'Tap to skip', 620, 303);
+    }, end => {
+      panel.hidden = true;
+      if (demon) {
+        if (fire) d.fire = true;
+        if (dmg) hurt(end, to, dmg);
+      }
+    });
+    return at + duration;
+  }
+
+  const SCENES = {
+    duel,
+    walk({ id, path }) {
+      const u = find(id);
+      u.moved = false;
+      cue(0, 265 * (path.length - 1), k => {
+        const step = k * (path.length - 1), i = Math.floor(step), q = step - i;
+        const [x, y] = path[i], [nx, ny] = path[i + 1];
+        pose(id, { dx: x + (nx - x) * q - u.x, dy: y + (ny - y) * q - u.y - 0.15 * Math.sin(Math.PI * q) });
+      });
+    },
+    strikes(hits) {
+      const gap = Math.min(110, 700 / hits.length);
+      hits.forEach((hit, i) => attack(i * gap, hit));
+    },
+    demons(acts) {
+      let walked = 0;
+      for (const a of acts) {
+        if (a.x === undefined) continue;
+        const d = find(a.by), dx = d.x - a.x, dy = d.y - a.y, shown = sees(d.x, d.y) || sees(a.x, a.y);
+        d.x = a.x; d.y = a.y;
+        if (!shown) continue; // nothing to wait for in the fog
+        walked = 260;
+        pose(a.by, { dx, dy });
+        cue(0, 240, k => pose(a.by, { dx: dx * (1 - k), dy: dy * (1 - k) - 0.1 * Math.sin(Math.PI * k) }));
+      }
+      const hits = acts.filter(a => a.to !== undefined);
+      let at = walked;
+      hits.forEach((hit, i) => { at = duel(hit, at, hits.length > 1 ? `${i + 1}/${hits.length}` : ''); });
+    },
+    eruption(b) {
+      const dump = play.view.dumps.find(d => d.x === b.x && d.y === b.y), cx = b.x + 0.5, cy = b.y + 0.5;
+      const RUMBLE = 450;
+      dump.erupt = 1;
+      cue(0, RUMBLE, k => {
+        pose(`dump ${b.x} ${b.y}`, { dx: 0.07 * Math.sin(k * 60) * (0.4 + k) });
+        play.fx.push(() => { for (let i = 0; i < 6; i++) { const q = (k * 2 + i / 6) % 1; dot(cx + 0.35 * Math.sin(i * 2.6), cy + 0.2 - 0.8 * q, 0.13 * (1 - q), i % 2 ? '#e58bff' : '#ff8a3d'); } });
+      }, t => {
+        dump.pile = b.pile;
+        for (const [x, y] of b.spilled) R.tile(play.view, x, y).c++;
+        for (const h of b.hurt) hurt(t, h.to, h.dmg);
+        cue(t, 320, k => { const s = T * 0.12 * (1 - k); play.shake = [Math.round(s * Math.sin(k * 40)), Math.round(s * Math.cos(k * 33))]; });
+        cue(t, 380, k => play.fx.push(() => { // the blast rolls over every tile touching the dump
+          const r = (0.5 + k) * T;
+          ctx.fillStyle = `rgba(226, 120, 255, ${0.5 * (1 - k)})`; ctx.fillRect(cx * T - r, cy * T - r, 2 * r, 2 * r);
+        }));
+        cue(t, 750, k => play.fx.push(() => { // soil and fire thrown up, falling back
+          for (let i = 0; i < 30; i++) {
+            const a = i * 2.399, v = 0.6 + (i * 7 % 10) / 7;
+            dot(cx + Math.cos(a) * v * k * 1.3, cy + Math.sin(a) * v * k * 0.8 - (1.5 + v) * k * (1 - k) * 1.6, 0.2 * (1 - k * 0.7), ['#5a2370', '#c45be8', '#ff8a3d', '#ffd34d'][i % 4]);
+          }
+        }));
+        b.born.forEach((d, i) => cue(t + 60 + i * 70, 380, k => {
+          if (sees(d.x, d.y)) play.fx.push(() => stand(d.type, b.x + (d.x - b.x) * k, b.y + (d.y - b.y) * k - 1.6 * k * (1 - k), 0.94));
+        }, () => play.view.demons.push({ ...d })));
+      });
+    },
+  };
+  function render() {
+    if (!G) return;
+    ui.vis = R.reveal(G);
+    findSpots(); renderLens(); renderTop(); renderPower(); renderTile(); renderLog(); renderAlerts(); renderDock(); draw();
+  }
+
+  // Idle life needs a redraw every beat, but only while the board can be seen.
+  setInterval(() => {
+    if (!G || play || calm.matches || document.hidden || $('game').hidden) return;
+    const r = canvas.getBoundingClientRect();
+    if (r.bottom > 0 && r.top < window.innerHeight) draw();
+  }, BEAT);
+  calm.addEventListener('change', () => { if (G) draw(); });
+
+  renderStart();
+})();

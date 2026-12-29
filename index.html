@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Reclaiming</title>
+<style>
+  :root {
+    --bg: #15131a; --panel: #1f1c26; --line: #34303f; --text: #ece6d8; --muted: #a59fae;
+    --gold: #e6c36a; --good: #7fd18b; --bad: #f07a7a; --accent: #8fd3ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  h1, h2, h3 { font-family: Georgia, "Times New Roman", serif; font-weight: normal; margin: 0; }
+
+  /* start and end screens */
+  .screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .screen[hidden] { display: none; }
+  .intro { max-width: 1120px; }
+  .intro h1 { font-size: 44px; color: var(--gold); letter-spacing: 0.02em; }
+  .intro .lore { color: var(--muted); max-width: 640px; margin: 8px 0 24px; font-size: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 10px; border-top: 4px solid var(--fc); }
+  .card h2 { font-size: 26px; }
+  .card p { margin: 0; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2b2734; color: var(--text); }
+  .card button { margin-top: auto; padding: 10px; border-radius: 8px; border: 0; background: var(--fc); color: #111; font-weight: 600; }
+  .card button:hover, .card button:focus-visible { filter: brightness(1.12); }
+  .mapbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 0 0 16px; color: var(--muted); }
+  .mapbar b { color: var(--text); }
+  .mapbar button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; }
+  .mapbar button:hover, .mapbar button:focus-visible { border-color: var(--accent); }
+  .mapbar input[type=number] { width: 80px; margin-left: 6px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: #15131a; color: var(--text); font: inherit; }
+  .mapbar label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .howto { margin-top: 22px; color: var(--muted); font-size: 14px; }
+  .howto b { color: var(--text); font-weight: 600; }
+  .endbox { text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 32px 40px; max-width: 480px; }
+  .endbox h1 { font-size: 40px; margin-bottom: 8px; }
+  .endbox p { color: var(--muted); }
+  .endbox button { margin-top: 12px; padding: 10px 20px; border-radius: 8px; border: 0; background: var(--gold); color: #111; font-weight: 600; }
+
+  /* game */
+  #game { max-width: 1120px; margin: 0 auto; padding: 12px; }
+  #game[hidden] { display: none; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 13px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
+  .top h1 { font-size: 20px; color: var(--gold); margin-right: auto; }
+  .stat { white-space: nowrap; color: var(--muted); }
+  .stat b { color: var(--text); font-weight: 600; }
+  .stat.warn b { color: var(--bad); }
+  .gain { font-style: normal; font-size: 13px; color: var(--good); }
+  .gain.none { color: var(--muted); }
+  .gain.dry { color: #ffb45e; text-decoration: underline dotted; text-underline-offset: 3px; }
+  /* the next-action button and what it opens */
+  .side { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 100px); min-height: 420px; }
+  .side .panel { flex: 1; min-height: 0; overflow-y: auto; }
+  .side .box { flex: none; }
+  #dock { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .dockrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .say { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+  #endTurn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; color: var(--muted); font-size: 13px; }
+  #endTurn:hover, #endTurn:focus-visible { border-color: var(--accent); color: var(--text); }
+  #next { position: relative; flex: none; width: 124px; height: 124px; border-radius: 50%; border: 4px solid var(--gold); background: radial-gradient(circle at 50% 35%, #3d3650, #1b1822 75%); color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 10px; font-weight: 700; font-size: 13px; line-height: 1.15; text-align: center; box-shadow: 0 0 0 3px #15131a, 0 0 0 4px #6b5a2e; }
+  #next:hover, #next:focus-visible { filter: brightness(1.15); }
+  #next:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; }
+  #next:active { transform: scale(0.96); }
+  #next.done { background: radial-gradient(circle at 50% 35%, #f6dc93, #d3a945 75%); color: #1a1410; font-size: 15px; }
+  #next .art { margin: 0; }
+  #nextIcon { display: flex; align-items: flex-end; height: 46px; }
+  #nextCount { position: absolute; top: -4px; right: -4px; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 15px; background: var(--gold); color: #1a1410; font-size: 15px; line-height: 30px; }
+  #nextCount[hidden], #endTurn[hidden], #choices[hidden] { display: none; }
+  #choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+  .choice { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; text-align: left; font-size: 13px; line-height: 1.2; }
+  .choice:only-child { grid-column: 1 / -1; }
+  .choice:hover:not(:disabled), .choice:focus-visible { border-color: var(--accent); }
+  .choice:disabled { opacity: 0.5; cursor: default; }
+  .choice .pic { flex: none; width: 34px; text-align: center; }
+  .choice .art { margin: 0; }
+  .kill { color: var(--good); }
+  .risk { color: #ffb45e; }
+  .act .gives { display: block; margin-top: 3px; color: var(--good); }
+  .choice small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+  #alerts { display: flex; flex-wrap: wrap; gap: 6px; max-height: 138px; /* cuts a fourth row in half, so you can tell there is more */ overflow: auto; margin-bottom: 12px; padding: 1px; }
+  #alerts[hidden] { display: none; }
+  .alert { display: flex; align-items: center; gap: 5px; flex: none; min-height: 34px; padding: 3px 9px 3px 6px; border-radius: 8px; border: 1px solid var(--line); border-left: 3px solid #6d6778; background: #2a2632; font-size: 12.5px; white-space: nowrap; }
+  .alert.bad { border-left-color: var(--bad); background: #3a2230; }
+  .alert.warn { border-left-color: #ffb45e; }
+  .alert.news { color: var(--muted); }
+  .alert:hover, .alert:focus-visible { border-color: var(--accent); }
+  .alert .art { margin: 0; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; display: block; height: auto; }
+    .side .panel { overflow: visible; }
+    #dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1; border-radius: 14px 14px 0 0; border-width: 1px 0 0; box-shadow: 0 -8px 24px #0008; }
+    #alerts { flex-wrap: nowrap; } /* one row to swipe through */
+    #choices:not([hidden]) + #alerts { display: none; } /* an open menu needs the room */
+    #next { width: 108px; height: 108px; }
+    #game { padding-bottom: 210px; }
+  }
+  .boardwrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  canvas { display: block; width: 100%; height: auto; touch-action: manipulation; border-radius: 4px; }
+  canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #battle:not([hidden]) { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #090611c9; cursor: pointer; }
+  #battle canvas { width: min(94vw, 166dvh, 768px); border: 2px solid var(--gold); box-shadow: 0 0 0 4px #211729, 0 12px 60px #000; image-rendering: pixelated; }
+  .lensbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+  #lens { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; font-size: 13px; }
+  #lens:hover, #lens:focus-visible { border-color: var(--accent); }
+  #lens[aria-pressed=true] { border-color: var(--bad); background: #4a2434; color: #fff; }
+  #lensKey { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+  #lensKey[hidden] { display: none; }
+  #lensKey b { color: var(--text); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding: 6px 2px 0; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+  .art { display: inline-block; background-image: var(--art); vertical-align: middle; margin-right: 4px; }
+  .lineup { display: flex; align-items: flex-end; gap: 6px; }
+  .panel { display: flex; flex-direction: column; gap: 12px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .box h3 { font-size: 17px; margin-bottom: 4px; }
+  .box p { margin: 4px 0; color: var(--muted); font-size: 14px; }
+  summary { margin-top: 8px; color: var(--accent); font-size: 14px; cursor: pointer; }
+  .acts { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .act { text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; }
+  .act:hover:not(:disabled), .act:focus-visible { border-color: var(--accent); }
+  .act.on { border-color: var(--accent); background: #233544; }
+  .act:disabled { opacity: 0.5; cursor: default; }
+  .act small { display: block; color: var(--muted); font-size: 12px; }
+  #toast { font-size: 14px; color: var(--accent); }
+  #toast.bad { color: var(--bad); }
+  .log { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 220px; overflow: auto; }
+  .log li { padding: 3px 0; border-bottom: 1px solid #2a2632; color: var(--muted); }
+  .log li.good { color: var(--good); }
+  .log li.bad { color: var(--bad); }
+  .log li .t { color: #6d6778; margin-right: 6px; }
+</style>
+</head>
+<body>
+<section id="start" class="screen">
+  <div class="intro">
+    <h1>The Reclaiming</h1>
+    <p class="lore">The Demon Lord is dead, but the land he held is still corrupted. You can only build on clean land, unless you are undead, and corrupted ground spawns demons. Cleaning land earns crystals, while quarries, lumber camps and farms on clean mountains, forests and plains bring in stone, wood and food. Cleanse the Scar where he fell to win. Build near it and its defenders rise in three waves, the last led by the Demon Prince, and the Scar can't be cleansed until they all fall. If your capital falls, you lose.</p>
+    <div class="mapbar">
+      <span>Map <b id="mapNum">1</b> <span id="mapNote"></span></span>
+      <button id="newMap">New map</button>
+      <label>Map number <input id="mapInput" type="number" min="0" inputmode="numeric"></label>
+      <label><input type="checkbox" id="fogToggle" checked> Fog of war</label>
+    </div>
+    <div class="cards" id="cards"></div>
+    <p class="howto"><b>How to play:</b> tap a tile to see it and build on it. The big round button takes you through everything you can still do this turn, then ends it. Press it again to pass something over. When you place a building, the map shows what each spot would give you before you pay. The danger lens above the map shows where demons can hit and where new ones can rise, with the most damage each tile could take. The alerts above the round button show what needs you: tap one to go there, and again for the next place if there are several. Green numbers at the top are what comes in when you end the turn, and turn orange when a building that brings it in is about to run out. Use your faction's power to clean corruption. Tap a troop, then a blue tile to move it or a red demon to attack. A troop can move and then attack, but an attack ends its turn. Gang up: each attack you order on a demon makes the next one that turn deal 1 more damage, up to 2 more, so send your strongest hitter last. Troops left to strike on their own get no bonus. With fog of war on, you only see near your buildings, troops and trees, so send troops ahead to scout. Towers, and troops you gave no attack order, strike on their own when you end the turn. Tap anywhere to skip the fighting. Keys: arrows move the cursor, Enter selects, N is the round button, D is the danger lens, E ends the turn at once, Esc cancels.</p>
+  </div>
+</section>
+
+<main id="game" hidden>
+  <div id="battle" hidden><canvas width="640" height="320" aria-label="Battle animation. Tap or press Escape to skip."></canvas></div>
+  <div class="top">
+    <h1>The Reclaiming</h1>
+    <span class="stat">Turn <b id="sTurn">1</b></span>
+    <span class="stat">Crystals <b id="sC">0</b> <i id="sCIn"></i></span>
+    <span class="stat">Stone <b id="sStone">0</b> <i id="sStoneIn"></i></span>
+    <span class="stat">Wood <b id="sWood">0</b> <i id="sWoodIn"></i></span>
+    <span class="stat" id="sFoodWrap">Food <b id="sFood">0</b> <i id="sFoodIn"></i></span>
+    <span class="stat" id="sSiegeWrap">Scar <b id="sScar">45</b> · <b id="sSiege">guarded</b></span>
+    <span class="stat" id="sSurgeWrap" title="Blight surge">Surge in <b id="sSurge">10</b></span>
+  </div>
+  <div class="layout">
+    <div class="boardwrap">
+      <div class="lensbar">
+        <button id="lens" aria-pressed="false" title="Danger lens (D)">Danger lens</button>
+        <span id="lensKey" hidden><span><i class="sw" style="background:#ff344a"></i>Hit this turn</span> <span><i class="sw" style="background:#ffa032"></i>Hit next turn</span> <span><i class="sw" style="background:#ce54ff"></i>Demons can rise (<b id="lensRise"></b> this turn)</span> <span>Numbers: most damage</span></span>
+      </div>
+      <canvas id="board" tabindex="0" aria-label="Game map. Use arrow keys to move the cursor and Enter to select."></canvas>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="side">
+    <div class="panel">
+      <div class="box" id="tileInfo"></div>
+      <div class="box">
+        <h3 id="powerName"></h3>
+        <div id="power"></div>
+        <details><summary>How it works</summary><p id="powerText"></p></details>
+      </div>
+      <div class="box">
+        <h3>Chronicle</h3>
+        <ul class="log" id="log"></ul>
+      </div>
+    </div>
+    <div id="dock">
+      <div id="choices" hidden></div>
+      <div id="alerts" role="group" aria-label="Alerts" hidden></div>
+      <div class="dockrow">
+        <div class="say">
+          <div id="toast" role="status" aria-live="polite"></div>
+          <button id="endTurn" title="End turn (E)">End turn now</button>
+        </div>
+        <button id="next" title="Next (N)"><span id="nextIcon"></span><span id="nextLabel">End turn</span><span id="nextCount" hidden></span></button>
+      </div>
+    </div>
+    </div>
+  </div>
+</main>
+
+<section id="end" class="screen" hidden>
+  <div class="endbox">
+    <h1 id="endTitle"></h1>
+    <p id="endText"></p>
+    <button id="again">Play again</button>
+  </div>
+</section>
+
+<script src="rules.js"></script>
+<script src="art.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
