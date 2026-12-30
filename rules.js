@@ -56,10 +56,10 @@
     grove: { name: 'Grove Hall', hp: 30, prod: { stone: 1, wood: 2, food: 1 }, capital: true, attack: { atk: 2, range: 2 }, desc: 'Your capital. +2 wood, +1 stone and +1 food a turn. Shoots a demon within 2 tiles. If it falls, you lose.' },
     seedhouse: { name: 'Seed House', hp: 12, cost: { c: 6, stone: 2, wood: 4 }, plants: 1, desc: 'Plants one tree a turn, within 3 tiles.' },
     circle: { name: 'Waking Circle', hp: 14, cost: { c: 5, stone: 1, wood: 4 }, wakes: 1, recruits: ['warden'], desc: 'Wakes one elder tree a turn, within 4 tiles, as a Treant, for 20 crystals. It never takes root again. Trains Wardens, whose arrows can\'t hurt Horrors.' },
-    moonwell: { name: 'Moonwell', hp: 12, cost: { c: 5, stone: 3, wood: 2 }, req: 'roots', heals: 3, reach: 3, desc: 'Heals every Treant within 3 tiles by 3 health a turn, even in a fight, and puts out burning ones. Two wells don\'t add up. Must touch water or a grown tree.' },
+    moonwell: { name: 'Moonwell', hp: 12, cost: { c: 5, stone: 3, wood: 2 }, req: 'roots', heals: 2, reach: 3, desc: 'Heals every Treant within 3 tiles by 2 health a turn, even in a fight, and puts out burning ones. Two wells don\'t add up. Must touch water or a grown tree.' },
 
     athenaeum: { name: 'Athenaeum', hp: 30, prod: { stone: 2, wood: 2 }, capital: true, attack: { atk: 2, range: 2 }, desc: 'Your capital. +2 stone and +2 wood a turn. Shoots a demon within 2 tiles. If it falls, you lose.' },
-    ossuary: { name: 'Ossuary', hp: 12, cost: { c: 8, stone: 4, wood: 2 }, raises: 2, desc: 'Raises up to 2 Skeletons per turn for free from corrupted tiles within 3 tiles. Each takes all the corruption from its tile. Each Ossuary commands 3 Skeletons.' },
+    ossuary: { name: 'Ossuary', hp: 12, cost: { c: 8, stone: 4, wood: 2 }, raises: 2, desc: 'Raises up to 2 Skeletons per turn for free from corrupted tiles within 3 tiles. Each takes all the corruption from its tile. Each Ossuary commands 4 Skeletons, enough to fuse a Bone Colossus.' },
     scriptorium: { name: 'Scriptorium', hp: 12, cost: { c: 4, stone: 2, wood: 4 }, rests: 1, recruits: ['lich'], desc: 'Lays one skeleton a turn to rest, within 2 tiles, and turns the corruption it carries into crystals. Trains Liches.' },
     spire: { name: 'Bone Spire', hp: 15, cost: { c: 4, stone: 3, wood: 1 }, attack: { atk: 2, range: 2 }, desc: 'Shoots a demon within 2 tiles every turn.' },
   };
@@ -67,10 +67,10 @@
   const UNITS = {
     skeleton: { name: 'Skeleton', hp: 5, atk: 2, range: 1 }, // raised, never trained; see SKELETON
     lich: { name: 'Lich', hp: 6, atk: 4, range: 2, cost: { c: 3, wood: 1 } },
-    ironguard: { name: 'Ironguard', hp: 14, atk: 3, range: 1, cost: { c: 1, food: 4 } },
+    ironguard: { name: 'Ironguard', hp: 14, atk: 2, range: 1, cost: { c: 1, food: 4 } },
     thunderer: { name: 'Thunderer', hp: 7, atk: 3, range: 2, cost: { c: 2, food: 2, wood: 1 } },
     spearman: { name: 'Spearman', hp: 12, atk: 2, range: 1, cost: { c: 1, food: 4 } },
-    archer: { name: 'Archer', hp: 6, atk: 3, range: 2, cost: { c: 2, food: 2, wood: 1 } },
+    archer: { name: 'Archer', hp: 6, atk: 2, range: 2, cost: { c: 2, food: 2, wood: 1 } },
     warden: { name: 'Warden', hp: 3, atk: 3, range: 2, cantHurt: 'horror', cost: { c: 2, food: 2, wood: 1 } }, // arrows can't pierce a Horror's hide
     treant: { name: 'Treant', hp: 24, atk: 5, range: 1, move: 1 }, // woken from an elder tree, never trained
   };
@@ -98,9 +98,9 @@
 
   const DEMONS = {
     imp: { name: 'Imp', hp: 4, atk: 1, shards: 1 },
-    fiend: { name: 'Fiend', hp: 9, atk: 3, shards: 2 },
-    horror: { name: 'Horror', hp: 22, atk: 6, shards: 4 },
-    prince: { name: 'Demon Prince', hp: 50, atk: 8, shards: 20 }, // rises only in the last siege wave
+    fiend: { name: 'Fiend', hp: 15, atk: 3, shards: 2 },
+    horror: { name: 'Horror', hp: 22, atk: 6, shards: 4, counterRange: 2 },
+    prince: { name: 'Demon Prince', hp: 50, atk: 8, shards: 20, counterRange: 3 }, // rises only in the last siege wave
   };
 
   const TREE = { cost: { wood: 2 }, hp: [0, 4, 8, 14], grow: [0, 4, 9], seedEvery: 4 }; // stage 2 at age 4, stage 3 at age 9; elders seed every 4 turns
@@ -120,12 +120,14 @@
   // Laid to rest, that corruption becomes crystals. If it falls, all of it spills back onto the land.
   // Each Ossuary commands `command` skeletons, so a full army must lay some to rest before it can clean more.
   // Building on corruption stirs it: tiles within 3 of an undead building spawn demons `stir` times as often.
-  const SKELETON = { reach: 3, rest: 2, hpEach: 2, strongAt: 3, startCarry: 2, command: 3, stir: 3, knightAt: 5, armour: 2 };
-  const maxHp = u => UNITS[u.type].hp + (u.carry || 0) * SKELETON.hpEach;
+  const SKELETON = { reach: 3, rest: 2, hpEach: 2, strongAt: 3, startCarry: 2, command: 4, stir: 3, knightAt: 5, armour: 2 };
+  const XP = [0, 6, 14];
+  const level = u => u.xp >= XP[2] ? 3 : u.xp >= XP[1] ? 2 : 1;
+  const maxHp = u => UNITS[u.type].hp + (u.carry || 0) * SKELETON.hpEach + (level(u) >= 2 ? 2 : 0);
   // Damage where the unit stands. A Paladin's holy bonus is his own, and he loses it with his Chapel.
   function attackOf(s, u) {
     const holy = tile(s, u.x, u.y).h > 0 ? (u.type === 'paladin' ? (isSworn(s, u) ? UNITS.paladin.holyAtk : 0) : HOLY.atk) : 0;
-    return UNITS[u.type].atk + (u.type === 'skeleton' && u.carry >= SKELETON.strongAt ? 1 : 0) + holy;
+    return UNITS[u.type].atk + (u.type === 'skeleton' && u.carry >= SKELETON.strongAt ? 1 : 0) + holy + (level(u) === 3 ? 1 : 0) + (u.souls || 0);
   }
   const isKnight = u => u.type === 'skeleton' && u.carry >= SKELETON.knightAt;
   const unitName = u => isKnight(u) ? 'Bone Knight' : UNITS[u.type].name;
@@ -395,6 +397,14 @@
   }
   // Where the forest's water reaches: a shore, or next to a grown tree.
   function canBurn(s, t) { return !t.fire && !touchesWater(s, t.x, t.y); }
+  function nearMoonwell(s, u) {
+    return s.buildings.some(b => b.type === 'moonwell' && b.hp > 0 && dist(b.x, b.y, u.x, u.y) <= BUILDINGS.moonwell.reach);
+  }
+  function douse(s, u) {
+    if (!u.fire || !(nearMoonwell(s, u) || touchesWater(s, u.x, u.y))) return;
+    u.fire = false;
+    say(s, `The Treant at ${u.x + 1},${u.y + 1} is no longer burning.`, 'good');
+  }
   function touchesRoots(s, x, y) { return touchesWater(s, x, y) || s.trees.some(t => t.stage >= 2 && dist(t.x, t.y, x, y) <= 1); }
   function dumpAt(s, x, y) { return s.dumps.find(d => d.x === x && d.y === y) || null; }
   function isDump(s, x, y) { return !!dumpAt(s, x, y); }
@@ -481,6 +491,7 @@
     if (p) return { ok: false, msg: p };
     pay(s, BUILDINGS[type].cost);
     addBuilding(s, type, x, y);
+    if (type === 'moonwell') s.units.forEach(u => douse(s, u));
     say(s, `Built a ${BUILDINGS[type].name}.`);
     return { ok: true };
   }
@@ -525,6 +536,8 @@
   function recruitProblem(s, buildingId, type) {
     const b = s.buildings.find(e => e.id === buildingId);
     if (!b || !(BUILDINGS[b.type].recruits || []).includes(type)) return 'This building cannot train that';
+    if (b.training) return `Already training: ${UNITS[b.training.type].name}`;
+    if (b.type === 'circle' && b.used) return 'This Circle already woke a Treant this turn';
     if (!freeNeighbor(s, b.x, b.y, troopFree)) return 'No free tile within 4 of the building';
     if (UNITS[type].great && s.units.some(u => u.type === type && (type !== 'paladin' || isSworn(s, u)))) return `You already have a ${UNITS[type].name}`;
     if (type === 'paladin' && !chapelLinks(s).has(b)) return 'This Chapel is cut off from your Keep';
@@ -534,12 +547,18 @@
     const p = recruitProblem(s, buildingId, type);
     if (p) return { ok: false, msg: p };
     const b = s.buildings.find(e => e.id === buildingId);
-    const [x, y] = freeNeighbor(s, b.x, b.y, troopFree);
     pay(s, UNITS[type].cost);
+    if (!UNITS[type].great) {
+      b.training = { type };
+      const msg = `${UNITS[type].name} in training. Ready next turn.`;
+      say(s, msg);
+      return { ok: true, msg };
+    }
+    const [x, y] = freeNeighbor(s, b.x, b.y, troopFree);
     const u = { id: s.nextId++, type, x, y, hp: UNITS[type].hp, moved: true };
     if (type === 'paladin') u.chapelId = b.id;
     s.units.push(u);
-    say(s, type === 'paladin' ? `A Paladin swore his oath at the Chapel at ${b.x + 1},${b.y + 1}. He can move next turn.` : type === 'golem' ? 'Your geomancers carved a Rune Golem. It can move next turn.' : `Trained a ${UNITS[type].name}. It can move next turn.`);
+    say(s, type === 'paladin' ? `A Paladin swore his oath at the Chapel at ${b.x + 1},${b.y + 1}. He can move next turn.` : 'Your geomancers carved a Rune Golem. It can move next turn.');
     return { ok: true };
   }
 
@@ -578,6 +597,7 @@
       if (route.has(idx(...mid))) path[1] = mid;
     }
     u.x = x; u.y = y; u.moved = true;
+    douse(s, u);
     return { ok: true, path };
   }
 
@@ -591,6 +611,128 @@
   // Each ordered blow on a demon opens it up, so the next one ordered this turn lands harder. Strikes left to the turn's end get nothing from it.
   function pressBonus(d) { return Math.min(PRESS.max, (d.pressed || 0) * PRESS.each); }
   function strikeDamage(s, u, d) { return attackOf(s, u) + pressBonus(d); }
+  function demonAttack(s, d, target) {
+    const base = DEMONS[d.type];
+    if (d.type === 'imp' && target && s.demons.some(e => e.type === 'imp' && e.id !== d.id && e.hp > 0 && dist(e.x, e.y, target.x, target.y) <= 1)) return base.atk + 1;
+    if (d.type === 'fiend' && d.hp * 2 < base.hp) return base.atk + 2;
+    if (d.type === 'prince' && d.hp * 4 <= base.hp) return base.atk + 3;
+    return base.atk;
+  }
+  function countersLeft(d) {
+    const limit = d.type !== 'prince' ? 1 : d.hp * 4 <= DEMONS.prince.hp ? 0 : 2;
+    return Math.max(0, limit - (d.countered || 0));
+  }
+  function hurtDemon(s, d, damage) {
+    const before = d.hp;
+    d.hp -= damage;
+    if (d.type !== 'prince' || d.hp <= 0) return;
+    const half = DEMONS.prince.hp / 2;
+    if (before > half && d.hp <= half) {
+      let count = 0;
+      for (; count < 2; count++) {
+        const spot = freeNeighbor(s, d.x, d.y, (s, x, y) => !blocked(s, x, y) && !tile(s, x, y).h);
+        if (!spot) break;
+        // These are siege defenders, so the random spawn cap doesn't apply.
+        s.demons.push({ id: s.nextId++, type: 'fiend', x: spot[0], y: spot[1], hp: DEMONS.fiend.hp, siege: true });
+      }
+      say(s, `The Demon Prince summoned ${count} Fiend${count === 1 ? '' : 's'} to defend the Scar.`, 'bad', ['prince', 'The Tyrant', d.x, d.y]);
+    }
+    if (before > half / 2 && d.hp <= half / 2) say(s, 'The Demon Prince gains 3 damage but can no longer counter.', 'bad', ['prince', 'The Fallen King', d.x, d.y]);
+  }
+  const isGuard = u => u.type === 'ironguard' || u.type === 'runeguard';
+  function dwarfDefense(s, u) {
+    const wall = s.units.some(g => g.id !== u.id && g.hp > 0 && isGuard(g) && dist(g.x, g.y, u.x, u.y) === 1);
+    return { wall, fortified: tile(s, u.x, u.y).t === 'mountain' };
+  }
+  function demonDamage(s, d, u, counter) {
+    let armour = isKnight(u) ? SKELETON.armour : !counter && isGuard(u) ? 2 : 0;
+    if (s.faction === 'dwarves' && u.type) {
+      const { wall, fortified } = dwarfDefense(s, u);
+      armour += Number(wall) + Number(fortified);
+    }
+    return Math.max(1, Math.ceil(demonAttack(s, d, u) / (counter ? 2 : 1)) - armour);
+  }
+  // Forecast and resolve the same finite sequence. Demons always initiate in melee.
+  function exchange(s, u, d, mode = 'order') {
+    const defending = mode === 'defend', troop = UNITS[u.type], range = DEMONS[d.type].counterRange || 1;
+    const attacker = defending ? d : u, defender = defending ? u : d;
+    const dmg = defending ? demonDamage(s, d, u, false) : mode === 'order' ? strikeDamage(s, u, d) : attackOf(s, u);
+    const hits = [{ by: attacker.id, to: defender.id, dmg }];
+    const endure = isKnight(u) && !u.endured;
+    let reply = 0;
+    if (defending && (u.hp > dmg || endure)) {
+      const souls = u.souls || 0;
+      if (!u.countered && troop.cantHurt !== d.type) reply = Math.max(1, Math.floor((attackOf(s, u) - souls) / 2)) + souls;
+    } else if (!defending && d.hp > dmg && (range > 1 || troop.range === 1) && dist(u.x, u.y, d.x, d.y) <= range) {
+      const wounded = { ...d, hp: d.hp - dmg };
+      if (countersLeft(wounded)) {
+        if ((u.type === 'warden' || u.type === 'moonwarden') && tile(s, u.x, u.y).t === 'forest') hits[0].veil = true;
+        else reply = demonDamage(s, wounded, u, true);
+      }
+    }
+    if (reply) hits.push({ by: defender.id, to: attacker.id, dmg: reply, counter: true });
+    const incoming = defending ? hits[0] : hits[1];
+    if (incoming && incoming.dmg >= u.hp && u.type === 'skeleton') {
+      if (endure) {
+        incoming.dmg = u.hp - 1;
+        incoming.endure = true;
+      } else if (!isKnight(u)) incoming.rattle = 1;
+    }
+    if (!defending && d.hp > dmg && u.type === 'moonwarden' && u.hp > reply) hits.push({ by: u.id, to: d.id, dmg: attackOf(s, u), second: true });
+    const blow = defending ? hits[1] : hits[0];
+    if (u.type === 'treant' && !u.fire) {
+      if (incoming && incoming.dmg < u.hp && d.type === 'horror' && canBurn(s, u) && !nearMoonwell(s, u)) incoming.fire = true;
+      // A Horror can ignite a defending Treant before it strikes back.
+      if (blow && blow.dmg < d.hp && !(defending && incoming.fire)) blow.roots = true;
+    }
+    if (blow && u.souls) blow.souls = u.souls;
+    if (u.type === 'colossus' && blow?.dmg >= d.hp) blow.devour = Math.min(2, maxHp(u) - u.hp + (defending ? dmg : 0));
+    return hits;
+  }
+  function fight(s, u, d, mode) {
+    const hits = exchange(s, u, d, mode);
+    for (const hit of hits) {
+      const target = hit.to === u.id ? u : d;
+      if (target === d) hurtDemon(s, d, hit.dmg);
+      else u.hp -= hit.dmg;
+      if (hit.souls) delete u.souls;
+      if (hit.devour) u.hp += hit.devour;
+      if (hit.endure) {
+        u.carry -= 2;
+        u.endured = true;
+        say(s, 'Unyielding: a Bone Knight spent 2 corruption to survive with 1 health.', 'good');
+      }
+      if (hit.rattle) hurtDemon(s, d, hit.rattle);
+      if (target === u && u.hp <= 0 && u.type === 'skeleton') {
+        for (const l of s.units) if (l.type === 'lich' && l.hp > 0 && dist(l.x, l.y, u.x, u.y) <= 3) {
+          l.souls = Math.min(3, (l.souls || 0) + 1);
+        }
+      }
+      if (hit.counter) {
+        const by = target === u ? d : u;
+        by.countered = (by.countered || 0) + 1;
+      }
+      if (hit.roots) d.rooted = true;
+      if (hit.fire) {
+        u.fire = true;
+        say(s, `A Horror set the Treant at ${u.x + 1},${u.y + 1} on fire.`, 'bad');
+      }
+    }
+    if (u.hp > 0 && hits.some(h => h.by === u.id)) {
+      const before = level(u), hp = maxHp(u);
+      u.xp = Math.min(XP[2], (u.xp || 0) + (d.hp <= 0 ? 2 : 1));
+      if (level(u) > before) {
+        u.hp += maxHp(u) - hp;
+        say(s, `Your ${unitName(u)} reached level ${level(u)}: ${level(u) === 2 ? '+2 health' : '+1 damage'}.`, 'good', [u.type, `${unitName(u)} · Lv ${level(u)}`, u.x, u.y]);
+      }
+      if (d.hp <= 0) creditKill(s, u);
+    }
+    return hits;
+  }
+  function fallen(s, u) {
+    if (u.carry) spill(s, u);
+    else say(s, `A ${unitName(u)} fell.`, 'bad', [u.type, `${unitName(u)} fell`, u.x, u.y]);
+  }
   function shardDrop(d) { return d.fromDump ? 0 : DEMONS[d.type].shards; }
   function collectShards(s, slain, message) {
     const shards = slain.reduce((n, d) => n + shardDrop(d), 0);
@@ -600,14 +742,18 @@
   function strike(s, unitId, demonId) {
     const d = strikeTargets(s, unitId).find(d => d.id === demonId);
     if (!d) return { ok: false, msg: 'Out of reach' };
-    const u = s.units.find(e => e.id === unitId), name = unitName(u), dmg = strikeDamage(s, u, d);
-    d.hp -= dmg; d.pressed = (d.pressed || 0) + 1; u.struck = true; u.moved = true;
+    const u = s.units.find(e => e.id === unitId), name = unitName(u), hp = d.hp;
+    const hits = fight(s, u, d, 'order');
+    d.pressed = (d.pressed || 0) + 1; u.struck = true; u.moved = true;
+    if (u.hp <= 0) {
+      s.units = s.units.filter(e => e !== u);
+      fallen(s, u);
+    }
     if (d.hp <= 0) {
       s.demons = s.demons.filter(e => e !== d);
       collectShards(s, [d], `Your ${name} slew ${d.type === 'prince' ? 'the' : d.type === 'imp' ? 'an' : 'a'} ${DEMONS[d.type].name}`);
-      creditKill(s, u);
     }
-    return { ok: true, dmg, slain: d.hp <= 0 };
+    return { ok: true, hits, dmg: hp - d.hp, slain: d.hp <= 0 };
   }
 
   // ---------- faction actions ----------
@@ -759,7 +905,7 @@
   // An elder tree can wake and walk as a Treant, for good: the forest loses its drinking, seeding and land.
   // It keeps the same share of its health.
   function wakesLeft(s) {
-    return s.buildings.filter(b => b.type === 'circle').reduce((n, b) => n + BUILDINGS.circle.wakes - b.used, 0);
+    return s.buildings.filter(b => b.type === 'circle' && !b.training).reduce((n, b) => n + BUILDINGS.circle.wakes - b.used, 0);
   }
   function wakeProblem(s, x, y) {
     if (s.faction !== 'elves') return 'Only elves wake trees';
@@ -771,13 +917,13 @@
     if (t.fire) return 'It is burning';
     if (s.units.some(u => u.x === x && u.y === y)) return 'A troop stands under that tree';
     if (!near.length) return `More than ${TREANT.reach} tiles from a Waking Circle`;
-    if (!near.some(b => b.used < BUILDINGS.circle.wakes)) return 'That Circle has already woken a tree this turn';
+    if (!near.some(b => !b.training && b.used < BUILDINGS.circle.wakes)) return 'Nearby Circles are training Wardens or already woke a tree';
     return shortOf(s, TREANT.cost);
   }
   function wake(s, x, y) {
     const p = wakeProblem(s, x, y);
     if (p) return { ok: false, msg: p };
-    s.buildings.find(b => b.type === 'circle' && b.used < BUILDINGS.circle.wakes && dist(b.x, b.y, x, y) <= TREANT.reach).used++;
+    s.buildings.find(b => b.type === 'circle' && !b.training && b.used < BUILDINGS.circle.wakes && dist(b.x, b.y, x, y) <= TREANT.reach).used++;
     const t = s.trees.find(t => t.x === x && t.y === y);
     s.trees = s.trees.filter(e => e !== t);
     pay(s, TREANT.cost);
@@ -943,20 +1089,26 @@
       if (dist(a.x, a.y, x, y) <= 3) distance = Math.min(distance, dist(a.x, a.y, CENTER, CENTER) - 1);
     }
     if (distance === Infinity) return null;
-    const type = distance > 5 ? 'imp' : distance <= 2 && c >= 4 ? 'horror' : 'fiend';
-    const rate = distance > 5 ? 0.008 : distance > 2 ? 0.009 : 0.01;
+    const type = distance > 3 ? 'imp' : distance <= 2 && c >= 4 ? 'horror' : 'fiend';
+    const rate = distance > 2 ? 0.009 : 0.01;
     return { type, chance: rate * c * (s.faction === 'undead' ? SKELETON.stir : 1) };
   }
-  // Where harm can come from. now: the most damage each tile could take when this turn ends, from demons beside it and dumps about to erupt.
+  // Where harm can come from. Include possible return fire against troops left to attack automatically.
   // next: the most the demons here now could deal there a turn later, since each either strikes or takes one step a turn.
   // rise: tiles a demon can rise from, as [x, y, type, chance].
   function danger(s) {
     const now = new Array(W * H).fill(0), next = new Array(W * H).fill(0), rise = [], anchors = [...s.buildings, ...s.trees];
     const around = (x, y) => { const out = []; for (let ty = y - 1; ty <= y + 1; ty++) for (let tx = x - 1; tx <= x + 1; tx++) if (inMap(tx, ty)) out.push([tx, ty]); return out; };
+    const troops = new Map(s.units.map(u => [idx(u.x, u.y), u]));
+    const incoming = (d, i) => demonDamage(s, d, troops.get(i) || { x: i % W, y: Math.floor(i / W) }, false);
     for (const d of s.demons) {
-      const atk = DEMONS[d.type].atk, steps = around(d.x, d.y).filter(([x, y]) => tile(s, x, y).t !== 'water');
-      around(d.x, d.y).forEach(([x, y]) => { now[idx(x, y)] += atk; });
-      new Set(steps.flatMap(([x, y]) => around(x, y)).map(([x, y]) => idx(x, y))).forEach(i => { next[i] += atk; });
+      const steps = d.rooted ? [[d.x, d.y]] : around(d.x, d.y).filter(([x, y]) => tile(s, x, y).t !== 'water');
+      around(d.x, d.y).forEach(([x, y]) => { now[idx(x, y)] += incoming(d, idx(x, y)); });
+      new Set(steps.flatMap(([x, y]) => around(x, y)).map(([x, y]) => idx(x, y))).forEach(i => { next[i] += incoming(d, i); });
+    }
+    for (const u of s.units) {
+      const replies = strikeTargets(s, u.id).map(d => exchange(s, u, d, 'auto').find(h => h.counter)?.dmg || 0);
+      now[idx(u.x, u.y)] += Math.max(0, ...replies);
     }
     for (const d of s.dumps) if (d.peak && d.erupt === 1) around(d.x, d.y).forEach(([x, y]) => { now[idx(x, y)] += DELVE[dumpStrength(d)].damage; });
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -973,7 +1125,7 @@
     if (u.earned < rank.need) return;
     const from = UNITS[u.type];
     u.type = rank.to; delete u.earned;
-    u.hp = rank.restores ? UNITS[u.type].hp : u.hp + UNITS[u.type].hp - from.hp;
+    u.hp = rank.restores ? maxHp(u) : u.hp + UNITS[u.type].hp - from.hp;
     say(s, `Your ${from.name} at ${u.x + 1},${u.y + 1} rose to ${UNITS[u.type].name}.`, 'good');
   }
   function creditKill(s, u) {
@@ -998,20 +1150,31 @@
     s.demons.forEach(d => { delete d.pressed; });
 
     // 1. Your towers, and the troops that have not struck yet, strike first.
-    const strikes = [];
+    let strikes = [];
     watch('strikes', strikes);
     const shooters = [
-      ...s.units.filter(u => !u.struck).map(u => ({ u, id: u.id, x: u.x, y: u.y, atk: attackOf(s, u), range: UNITS[u.type].range, cantHurt: UNITS[u.type].cantHurt })),
+      ...s.units.filter(u => !u.struck).map(u => ({ u, x: u.x, y: u.y, range: UNITS[u.type].range, cantHurt: UNITS[u.type].cantHurt })),
       ...s.buildings.filter(b => BUILDINGS[b.type].attack).map(b => ({ id: b.id, x: b.x, y: b.y, ...BUILDINGS[b.type].attack })),
     ];
     for (const sh of shooters) {
       const inRange = inReach(s, sh.x, sh.y, sh.range, sh.cantHurt);
       if (!inRange.length) continue;
       inRange.sort((a, b) => a.hp - b.hp);
-      inRange[0].hp -= sh.atk;
-      strikes.push({ by: sh.id, to: inRange[0].id, dmg: sh.atk });
-      if (sh.u && inRange[0].hp <= 0) creditKill(s, sh.u);
+      const before = s.demons.length;
+      if (sh.u) {
+        strikes.push(...fight(s, sh.u, inRange[0], 'auto'));
+        if (sh.u.hp <= 0) fallen(s, sh.u);
+      } else {
+        hurtDemon(s, inRange[0], sh.atk);
+        strikes.push({ by: sh.id, to: inRange[0].id, dmg: sh.atk });
+      }
+      // Later shots can target the Prince's new Fiends. Include them in the replay board.
+      if (s.demons.length > before) {
+        strikes = [];
+        watch('strikes', strikes);
+      }
     }
+    s.units = s.units.filter(u => u.hp > 0);
     const slain = s.demons.filter(d => d.hp <= 0);
     events.kills = slain.length;
     s.demons = s.demons.filter(d => d.hp > 0);
@@ -1042,14 +1205,23 @@
     // 3. Holy ground burns the demons on it, and rituals finish.
     const blessings = [];
     if (s.rituals.some(r => r.left === 1)) watch('bless', blessings);
-    s.demons.forEach(d => { if (tile(s, d.x, d.y).h > 0) d.hp -= HOLY.burn; });
+    // Demons move later, so players get a turn to clear each occupied tile.
+    for (const d of [...s.demons]) {
+      const t = tile(s, d.x, d.y);
+      if (!t.h) continue;
+      hurtDemon(s, d, HOLY.burn);
+      if (d.hp > 0) {
+        t.h = 0;
+        say(s, `A demon broke the blessing at ${d.x + 1},${d.y + 1}. The land is still clean.`, 'bad');
+      }
+    }
     for (const r of [...s.rituals]) {
       r.left--;
       if (r.left > 0) {
-        s.demons.forEach(d => { if (dist(d.x, d.y, r.x, r.y) <= 1) d.hp -= 2; });
+        s.demons.forEach(d => { if (dist(d.x, d.y, r.x, r.y) <= 1) hurtDemon(s, d, 2); });
         continue;
       }
-      s.demons.forEach(d => { if (dist(d.x, d.y, r.x, r.y) <= 2) d.hp -= 8; });
+      s.demons.forEach(d => { if (dist(d.x, d.y, r.x, r.y) <= 2) hurtDemon(s, d, 8); });
       const ground = [];
       blessings.push({ id: r.id, ground });
       let removed = 0;
@@ -1126,7 +1298,10 @@
     // 5. Demons move and attack.
     const acts = [];
     watch('demons', acts);
-    for (const d of s.demons) {
+    for (const d of [...s.demons]) {
+      // Spend the root on this activation. A counter can root it again for the next one.
+      const rooted = d.rooted;
+      delete d.rooted;
       const targets = playerTargets(s).filter(t => t.e.hp > 0);
       if (!targets.length) break;
       const adjacent = targets.filter(t => dist(d.x, d.y, t.e.x, t.e.y) <= 1);
@@ -1136,17 +1311,27 @@
         const pri = t => d.siege && t.e.type === 'chapel' ? 0.5 : t.e.type === 'colossus' ? 0.9 : t.pri;
         adjacent.sort((a, b) => pri(a) - pri(b) || a.e.hp - b.e.hp);
         const hit = adjacent[0].e;
-        const dmg = Math.max(1, DEMONS[d.type].atk - (isKnight(hit) ? SKELETON.armour : 0));
+        if (adjacent[0].kind === 'unit') {
+          // A prior counter may have granted health or a promotion during this phase.
+          const defender = hit.countered ? { ...hit } : null;
+          const hits = fight(s, hit, d, 'defend');
+          if (defender) hits[0].defender = defender;
+          acts.push(...hits);
+          if (d.hp <= 0) {
+            events.kills++;
+            const cause = hits[0].rattle ? 'Death Rattle' : `Your ${unitName(hit)}’s counter`;
+            collectShards(s, [d], `${cause} slew the ${DEMONS[d.type].name}`);
+          }
+          continue;
+        }
+        const dmg = demonAttack(s, d, hit);
         hit.hp -= dmg;
         const act = { by: d.id, to: hit.id, dmg };
         if (hit.hp <= 0 && adjacent[0].kind === 'building') act.destroyed = true;
         acts.push(act);
-        if (d.type === 'horror' && hit.type === 'treant' && hit.hp > 0 && !hit.fire) {
-          hit.fire = act.fire = true;
-          say(s, `A Horror set the Treant at ${hit.x + 1},${hit.y + 1} on fire.`, 'bad');
-        }
         continue;
       }
+      if (rooted) continue;
       const ritual = targets.find(t => t.kind === 'ritual' && dist(d.x, d.y, t.e.x, t.e.y) <= 7);
       let goal = ritual;
       // Scar defenders march on the nearest Chapel, or on your capital when there is none, and smash whatever stands next to them on the way.
@@ -1162,7 +1347,9 @@
       stepToward(s, d, goal.e.x, goal.e.y);
       if (d.x !== fx || d.y !== fy) acts.push({ by: d.id, x: d.x, y: d.y });
     }
+    s.demons = s.demons.filter(d => d.hp > 0);
     for (const d of s.demons) {
+      delete d.countered;
       if (d.type !== 'horror') continue;
       const far = t => dist(d.x, d.y, t.x, t.y);
       const t = s.trees.filter(t => t.hp > 0 && canBurn(s, t) && far(t) <= FIRE.reach).sort((a, b) => far(a) - far(b))[0];
@@ -1179,7 +1366,7 @@
     s.trees = s.trees.filter(e => e.hp > 0);
     s.rituals = s.rituals.filter(e => e.hp > 0);
     s.buildings = s.buildings.filter(e => e.hp > 0);
-    fallenUnits.forEach(e => e.carry ? spill(s, e) : say(s, `A ${UNITS[e.type].name} fell.`, 'bad', [e.type, `${UNITS[e.type].name} fell`, e.x, e.y]));
+    fallenUnits.forEach(e => fallen(s, e));
     if (fallenTrees.length) say(s, `Demons tore down ${fallenTrees.length} tree${fallenTrees.length === 1 ? '' : 's'}.`, 'bad', ['tree3', 'Trees torn down', fallenTrees[0].x, fallenTrees[0].y]);
     if (fallenRituals.length) say(s, 'Demons broke a ritual. The corruption stays.', 'bad', ['ritual', 'Ritual broken', fallenRituals[0].x, fallenRituals[0].y]);
     fallenBuildings.forEach(e => say(s, `Demons destroyed your ${BUILDINGS[e.type].name}.`, 'bad', e.type !== 'chapel' && [e.type, `${BUILDINGS[e.type].name} destroyed`, e.x, e.y])); // a Chapel has its own alert
@@ -1275,22 +1462,32 @@
     // 8. Heal, reset, advance.
     for (const u of s.units) {
       const threatened = s.demons.some(d => dist(d.x, d.y, u.x, u.y) <= 1);
-      const well = u.type === 'treant' && s.buildings.find(b => b.type === 'moonwell' && dist(b.x, b.y, u.x, u.y) <= BUILDINGS.moonwell.reach);
+      const well = u.type === 'treant' && nearMoonwell(s, u);
+      douse(s, u);
       if (u.fire) {
         u.hp -= FIRE.treant;
         if (u.hp <= 0) continue;
-        if (well || touchesWater(s, u.x, u.y)) { u.fire = false; say(s, `${well ? 'A Moonwell' : 'Water'} put out the burning Treant at ${u.x + 1},${u.y + 1}.`, 'good'); }
       }
-      if (u.type === 'warden' && s.buildings.some(b => b.type === 'moonwell' && dist(b.x, b.y, u.x, u.y) <= BUILDINGS.moonwell.reach)) earn(s, u);
+      if (u.type === 'warden' && nearMoonwell(s, u)) earn(s, u);
       const heal = (threatened || u.fire || UNITS[u.type].noHeal ? 0 : 1) + (well ? BUILDINGS.moonwell.heals : 0);
       u.hp = Math.min(maxHp(u), u.hp + heal);
-      u.moved = false; delete u.struck;
+      u.moved = false; delete u.struck; delete u.countered; delete u.endured;
     }
     const lost = s.units.filter(u => u.hp <= 0), burnt = lost.length;
     s.units = s.units.filter(u => u.hp > 0);
     if (burnt) say(s, `${burnt} Treant${burnt === 1 ? '' : 's'} burned to death.`, 'bad', ['treant', 'Treant burned', lost[0].x, lost[0].y]);
     for (const b of s.buildings) { b.hp = Math.min(BUILDINGS[b.type].hp, b.hp + 1); b.used = 0; }
     s.turn++;
+    // Only surviving buildings deploy recruits, after combat and before the player acts.
+    for (const b of s.buildings) {
+      if (!b.training) continue;
+      const spot = freeNeighbor(s, b.x, b.y, troopFree);
+      if (!spot) { b.training.blocked = true; continue; }
+      const { type } = b.training, [x, y] = spot;
+      delete b.training;
+      s.units.push({ id: s.nextId++, type, x, y, hp: UNITS[type].hp, moved: false });
+      say(s, `${UNITS[type].name} ready at ${x + 1},${y + 1}.`, 'good', [type, `${UNITS[type].name} ready`, x, y]);
+    }
 
     if (s.siege.state === 'broken') {
       // The broken Scar has no strength left to surge.
@@ -1368,11 +1565,11 @@
   const api = {
     W, H, CENTER, RESOURCES, FACTIONS, generateMap, MAPS, visibility, reveal, BUILDINGS, UNITS, DEMONS, TREE, FIRE, TREANT, RITUAL, HOLY, DESECRATION,
     newGame, endTurn, income, danger, riseRisk, tile, territory, entityAt, isScar, isDump, dumpAt, openDump, DUMP_CAP, dumpStrength, eruptEvery, dist, idx, touchesWater,
-    buildProblem, build, preview, recruitProblem, recruit, moveTargets, moveUnit, strikeTargets, strike, strikeDamage, shardDrop, pressBonus, PRESS,
+    buildProblem, build, preview, recruitProblem, recruit, moveTargets, moveUnit, strikeTargets, strike, strikeDamage, shardDrop, pressBonus, PRESS, exchange, XP, level,
     dumpProblem, setDump, liftProblem, lift, liftsLeft, DELVE, delveTier,
     ritualProblem, startRitual, chapelLinks, plantProblem, plant, plantsLeft, wakeProblem, wake, wakesLeft,
     SKELETON, RANKS, isKnight, unitName, COLOSSUS, maxHp, attackOf, isSworn, fuseProblem, fuse, fuseGroup, raiseProblem, raise, raisesLeft, commandLimit, restProblem, layToRest, restsLeft,
-    scarRemaining, turnsToSurge, costText, shortOf, capital, WAVES, siegeLeft,
+    scarRemaining, turnsToSurge, costText, shortOf, capital, WAVES, siegeLeft, demonAttack, countersLeft, nearMoonwell, isGuard, dwarfDefense,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Rules = api;
