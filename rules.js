@@ -9,6 +9,7 @@
   // The final siege: three waves of defenders rise from the Scar, WAVE_GAP turns apart. Every faction faces the same waves.
   const WAVES = [['fiend', 'fiend', 'fiend', 'fiend'], ['fiend', 'fiend', 'horror', 'horror'], ['horror', 'horror', 'horror', 'horror', 'prince']];
   const WAVE_GAP = 3;
+  const REAWAKEN = 8;
   const MINE_DIG = 5; // corruption each Deep Mine digs out of the dump per turn
   const DUMP_CAP = 40; // a dump that reaches this much corruption is full, and the dwarves must mark a new one
 
@@ -56,7 +57,7 @@
     grove: { name: 'Grove Hall', hp: 30, prod: { stone: 1, wood: 2, food: 1 }, capital: true, attack: { atk: 2, range: 2 }, desc: 'Your capital. +2 wood, +1 stone and +1 food a turn. Shoots a demon within 2 tiles. If it falls, you lose.' },
     seedhouse: { name: 'Seed House', hp: 12, cost: { c: 6, stone: 2, wood: 4 }, plants: 1, desc: 'Plants one tree a turn, within 3 tiles.' },
     circle: { name: 'Waking Circle', hp: 14, cost: { c: 5, stone: 1, wood: 4 }, wakes: 1, recruits: ['warden'], desc: 'Wakes one elder tree a turn, within 4 tiles, as a Treant, for 20 crystals. It never takes root again. Trains Wardens, whose arrows can\'t hurt Horrors.' },
-    moonwell: { name: 'Moonwell', hp: 12, cost: { c: 5, stone: 3, wood: 2 }, req: 'roots', heals: 2, reach: 3, desc: 'Heals every Treant within 3 tiles by 2 health a turn, even in a fight, and puts out burning ones. Two wells don\'t add up. Must touch water or a grown tree.' },
+    moonwell: { name: 'Moonwell', hp: 12, cost: { c: 5, stone: 3, wood: 2 }, req: 'roots', heals: 2, reach: 3, desc: 'Within 3 tiles, absorbs up to 2 corruption damage per troop and puts out burning Treants. Each Treant heals for any unused protection, even in battle. Wells do not stack. Must touch water or a grown tree.' },
 
     athenaeum: { name: 'Athenaeum', hp: 30, prod: { stone: 2, wood: 2 }, capital: true, attack: { atk: 2, range: 2 }, desc: 'Your capital. +2 stone and +2 wood a turn. Shoots a demon within 2 tiles. If it falls, you lose.' },
     ossuary: { name: 'Ossuary', hp: 12, cost: { c: 8, stone: 4, wood: 2 }, raises: 2, desc: 'Raises up to 2 Skeletons per turn for free from corrupted tiles within 3 tiles. Each takes all the corruption from its tile. Each Ossuary commands 4 Skeletons, enough to fuse a Bone Colossus.' },
@@ -399,6 +400,16 @@
   function canBurn(s, t) { return !t.fire && !touchesWater(s, t.x, t.y); }
   function nearMoonwell(s, u) {
     return s.buildings.some(b => b.type === 'moonwell' && b.hp > 0 && dist(b.x, b.y, u.x, u.y) <= BUILDINGS.moonwell.reach);
+  }
+  // Wells absorb corruption first. Only Treants can use the remainder to heal.
+  function groundHealth(s, u) {
+    if (s.faction === 'undead' || u.type === 'golem') return 0;
+    if (s.faction === 'humans' && s.rituals.some(r => r.hp > 0 && dist(r.x, r.y, u.x, u.y) <= 1)) return 0;
+    const c = tile(s, u.x, u.y).c;
+    const damage = c >= 3 ? 2 : c ? 1 : 0;
+    if (s.faction !== 'elves' || !nearMoonwell(s, u)) return -damage;
+    const net = BUILDINGS.moonwell.heals - damage;
+    return u.type === 'treant' ? net : Math.min(0, net);
   }
   function douse(s, u) {
     if (!u.fire || !(nearMoonwell(s, u) || touchesWater(s, u.x, u.y))) return;
@@ -1108,7 +1119,7 @@
     }
     for (const u of s.units) {
       const replies = strikeTargets(s, u.id).map(d => exchange(s, u, d, 'auto').find(h => h.counter)?.dmg || 0);
-      now[idx(u.x, u.y)] += Math.max(0, ...replies);
+      now[idx(u.x, u.y)] += Math.max(0, ...replies) + Math.max(0, -groundHealth(s, u));
     }
     for (const d of s.dumps) if (d.peak && d.erupt === 1) around(d.x, d.y).forEach(([x, y]) => { now[idx(x, y)] += DELVE[dumpStrength(d)].damage; });
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -1459,23 +1470,32 @@
     souring.forEach(t => { t.c = 1; });
     tendHolyGround(s);
 
-    // 8. Heal, reset, advance.
+    // 8. Resolve exposure after purification, before new recruits arrive.
+    const exposure = [];
     for (const u of s.units) {
       const threatened = s.demons.some(d => dist(d.x, d.y, u.x, u.y) <= 1);
-      const well = u.type === 'treant' && nearMoonwell(s, u);
       douse(s, u);
       if (u.fire) {
         u.hp -= FIRE.treant;
-        if (u.hp <= 0) continue;
+        if (u.hp <= 0) {
+          say(s, 'A Treant burned to death.', 'bad', ['treant', 'Treant burned', u.x, u.y]);
+          continue;
+        }
       }
+      const ground = groundHealth(s, u);
+      const exposed = s.faction !== 'undead' && tile(s, u.x, u.y).c > 0;
+      if (ground < 0) exposure.push({ u, dmg: -ground });
+      const heal = threatened || exposed || u.fire || UNITS[u.type].noHeal ? 0 : 1;
+      u.hp = Math.min(maxHp(u), u.hp + heal + Math.max(0, ground));
       if (u.type === 'warden' && nearMoonwell(s, u)) earn(s, u);
-      const heal = (threatened || u.fire || UNITS[u.type].noHeal ? 0 : 1) + (well ? BUILDINGS.moonwell.heals : 0);
-      u.hp = Math.min(maxHp(u), u.hp + heal);
       u.moved = false; delete u.struck; delete u.countered; delete u.endured;
     }
-    const lost = s.units.filter(u => u.hp <= 0), burnt = lost.length;
+    if (exposure.length) watch('exposure', exposure.map(({ u, dmg }) => ({ to: u.id, dmg })));
+    for (const { u, dmg } of exposure) {
+      u.hp -= dmg;
+      if (u.hp <= 0) say(s, `Corruption killed your ${unitName(u)}.`, 'bad', [u.type, `${unitName(u)} lost to corruption`, u.x, u.y]);
+    }
     s.units = s.units.filter(u => u.hp > 0);
-    if (burnt) say(s, `${burnt} Treant${burnt === 1 ? '' : 's'} burned to death.`, 'bad', ['treant', 'Treant burned', lost[0].x, lost[0].y]);
     for (const b of s.buildings) { b.hp = Math.min(BUILDINGS[b.type].hp, b.hp + 1); b.used = 0; }
     s.turn++;
     // Only surviving buildings deploy recruits, after combat and before the player acts.
@@ -1525,9 +1545,10 @@
       say(s, `The Scar awakens. ${WAVES.length} waves of defenders will rise, the first in 2 turns. It can't be cleansed until they all fall.`, 'bad', ['scar', 'The Scar awakens', CENTER, CENTER]);
       return;
     }
-    if (g.state !== 'active') return;
-    if (g.wave < WAVES.length && --g.next <= 0) {
-      const wave = WAVES[g.wave];
+    const open = g.state === 'broken';
+    if ((open || g.wave < WAVES.length) && --g.next <= 0) {
+      const wave = open ? scarWave(s) : WAVES[g.wave];
+      if (!wave.length) return; // Cleansing on the deadline beats the eruption.
       const spots = [];
       for (let r = 0; r <= 3 && spots.length < wave.length; r++) {
         const ring = [];
@@ -1536,7 +1557,15 @@
         }
         ring.sort((a, b) => a[2] - b[2]).forEach(p => spots.push(p));
       }
-      wave.slice(0, spots.length).forEach((type, i) => s.demons.push({ id: s.nextId++, type, x: spots[i][0], y: spots[i][1], hp: DEMONS[type].hp, siege: true }));
+      // Only the Prince's original defenders hunt Chapels and block cleansing.
+      wave.slice(0, spots.length).forEach((type, i) => s.demons.push({ id: s.nextId++, type, x: spots[i][0], y: spots[i][1], hp: DEMONS[type].hp, siege: !open }));
+      if (open) {
+        g.next = REAWAKEN;
+        const count = Math.min(wave.length, spots.length);
+        if (count) say(s, `The Scar reawakened. ${count} demon${count === 1 ? '' : 's'} rose. Keep cleansing to end the eruptions.`, 'bad', ['scar', 'The Scar reawakened', CENTER, CENTER]);
+        else say(s, 'The Scar stirred, but there was no room for demons to rise.', 'good');
+        return;
+      }
       g.wave++;
       const n = t => wave.filter(e => e === t).length, f = n('fiend'), h = n('horror');
       say(s, `Siege wave ${g.wave} of ${WAVES.length}: ${[f && `${f} Fiends`, h && `${h} Horrors`, n('prince') && 'the Demon Prince'].filter(Boolean).join(' and ')} rose from the Scar.`, 'bad', [n('prince') ? 'prince' : 'horror', `Siege wave ${g.wave} rose`, CENTER, CENTER]);
@@ -1544,9 +1573,10 @@
     } else if (g.wave < WAVES.length && g.next === 1) {
       say(s, `The Scar is gathering wave ${g.wave + 1} of ${WAVES.length}. It rises next turn.`, 'bad');
     }
-    if (g.wave === WAVES.length && !s.demons.some(d => d.siege)) {
+    if (!open && g.wave === WAVES.length && !s.demons.some(d => d.siege)) {
       g.state = 'broken';
-      say(s, 'The last defender has fallen. The Scar is open to cleansing, and the blight surges have stopped.', 'good');
+      g.next = REAWAKEN;
+      say(s, `The last defender has fallen. Cleanse the Scar! It will erupt every ${REAWAKEN} turns until it is clean.`, 'good', ['scar', 'The Scar is open', CENTER, CENTER]);
       if (s.faction === 'elves') {
         say(s, 'The Great Bloom begins. Elder roots now reach 3 tiles into the Scar instead of 2.', 'good', ['tree3', 'The Great Bloom', CENTER, CENTER]);
         watch('bloom');
@@ -1554,6 +1584,13 @@
     }
   }
   function siegeLeft(s) { return s.demons.filter(d => d.siege).length; }
+
+  function scarWave(s) {
+    const left = scarRemaining(s);
+    if (left > 30) return ['horror', 'fiend', 'fiend'];
+    if (left > 15) return ['horror', 'fiend'];
+    return left ? ['fiend'] : [];
+  }
 
   function scarRemaining(s) {
     let n = 0;
@@ -1569,7 +1606,7 @@
     dumpProblem, setDump, liftProblem, lift, liftsLeft, DELVE, delveTier,
     ritualProblem, startRitual, chapelLinks, plantProblem, plant, plantsLeft, wakeProblem, wake, wakesLeft,
     SKELETON, RANKS, isKnight, unitName, COLOSSUS, maxHp, attackOf, isSworn, fuseProblem, fuse, fuseGroup, raiseProblem, raise, raisesLeft, commandLimit, restProblem, layToRest, restsLeft,
-    scarRemaining, turnsToSurge, costText, shortOf, capital, WAVES, siegeLeft, demonAttack, countersLeft, nearMoonwell, isGuard, dwarfDefense,
+    scarRemaining, scarWave, REAWAKEN, turnsToSurge, costText, shortOf, capital, WAVES, siegeLeft, demonAttack, countersLeft, nearMoonwell, groundHealth, isGuard, dwarfDefense,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Rules = api;

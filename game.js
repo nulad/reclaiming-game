@@ -245,7 +245,7 @@
   };
   const ALERT = 3; // tiles at which a demon calls a guard back to you
   function spriteOf(u) { return R.isKnight(u) ? 'skeletonBig' : u.type; }
-  function threatened(u) { return G.demons.some(d => R.dist(d.x, d.y, u.x, u.y) <= ALERT && (!G.fog || ui.vis[R.idx(d.x, d.y)])); }
+  function threatened(u) { return R.groundHealth(G, u) < 0 || G.demons.some(d => R.dist(d.x, d.y, u.x, u.y) <= ALERT && (!G.fog || ui.vis[R.idx(d.x, d.y)])); }
   function firstTarget(problem) { for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) if (!problem(x, y)) return [x, y]; return null; }
   function buildSpot(type) { return R.shortOf(G, R.BUILDINGS[type].cost) ? null : firstTarget((x, y) => R.buildProblem(G, type, x, y)); }
   function todo() {
@@ -431,9 +431,9 @@
   function lensLine(x, y) {
     const i = R.idx(x, y), { now, next, rise } = ui.danger, r = rise.find(r => r[0] === x && r[1] === y), out = [];
     if (now[i]) out.push(`Up to ${now[i]} damage here when this turn ends.`);
-    else if (next[i]) out.push(`Safe as this turn ends, but up to ${next[i]} damage here a turn later if demons step closer.`);
+    else if (next[i]) out.push(`Up to ${next[i]} damage next turn if demons step closer.`);
     if (r) out.push(`${{ imp: 'An Imp', fiend: 'A Fiend', horror: 'A Horror' }[r[2]]} can ${R.isDump(G, x, y) ? 'escape nearby' : 'rise here'}, a ${(r[3] * 100).toFixed(2)}% chance this turn.`);
-    return `<p><b class="risk">Danger:</b> ${out.join(' ') || 'none that you can see.'}</p>`;
+    return `<p><b class="risk">Danger:</b> ${out.join(' ') || 'no visible attacks or spawns.'}</p>`;
   }
 
   // ---------- alerts ----------
@@ -454,6 +454,7 @@
     const cap = R.capital(G);
     if (cap) attacked(cap, R.BUILDINGS[cap.type].name);
     if (G.siege.state === 'active' && G.siege.wave < R.WAVES.length && G.siege.next === 1) add('bad', 'scar', `Wave ${G.siege.wave + 1} rises next turn`, { x: R.CENTER, y: R.CENTER }, siegeLine());
+    if (G.siege.state === 'broken' && G.siege.next === 1 && R.scarRemaining(G)) add('bad', 'scar', 'Scar erupts at turn end', { x: R.CENTER, y: R.CENTER }, siegeLine());
     for (const d of G.dumps) if (d.peak && d.erupt === 1) {
       const tier = R.dumpStrength(d);
       add('bad', 'erupting', 'Dump erupts next turn', d, `Dump at ${d.x + 1},${d.y + 1}: ${waveText(tier)} and ${R.DELVE[tier].damage} blast damage when the turn ends.`);
@@ -461,7 +462,12 @@
     G.rituals.forEach(r => attacked(r, 'ritual'));
     G.buildings.forEach(b => { if (b !== cap) attacked(b, R.BUILDINGS[b.type].name); });
     G.trees.forEach(t => attacked(t, 'trees'));
-    for (const u of G.units) if (u.fire) add('bad', 'treant', 'Treant on fire', u, `This Treant loses ${R.FIRE.treant} health a turn until it is near a Moonwell or touches water.`);
+    for (const u of G.units) {
+      if (u.fire) add('bad', 'treant', 'Treant on fire', u, `This Treant loses ${R.FIRE.treant} health a turn until it is near a Moonwell or touches water.`);
+      const loss = -R.groundHealth(G, u);
+      if (loss > 0) add(loss >= u.hp ? 'bad' : 'warn', 'corrupt', loss >= u.hp ? 'Lethal corruption' : 'Troops on corruption', u,
+        `${R.unitName(u)} loses ${loss} HP at turn end if the ground stays this corrupted. Move or cleanse it.`);
+    }
     for (const t of G.trees) if (t.fire) add('bad', `tree${t.stage}`, 'Tree on fire', t, 'This tree burns until it dies, and may set trees touching it alight.');
     if (G.faction === 'humans') { const linked = R.chapelLinks(G); for (const b of G.buildings) if (b.type === 'chapel' && !linked.has(b)) add('warn', 'chapel', 'Chapel cut off', b, 'This Chapel no longer links to your Keep, so holy ground that only it tends is fading.'); }
     const home = [...G.buildings, ...G.trees, ...G.rituals];
@@ -546,7 +552,7 @@
       }
       if (!u.moved && !ui.guard.has(u.id)) {
         $('guard').hidden = false;
-        $('guard').title = `Stays here until a demon is within ${ALERT} tiles`;
+        $('guard').title = `Stays here until corruption threatens it or a demon is within ${ALERT} tiles`;
         $('guard').onclick = () => {
           ui.guard.add(u.id);
           if (threatened(u)) ui.passed.add(`unit ${u.id}`);
@@ -734,6 +740,7 @@
       const free = chapels.filter(c => !G.rituals.some(r => r.chapelId === c.id)).length;
       const why = !chapels.length ? 'Build a Chapel first' : free ? `${free} chapel ready · costs ${R.costText(G, R.RITUAL.cost)}` : 'Every chapel is busy';
       acts.appendChild(button('Begin a ritual', why, () => setMode('ritual'), { on: ui.mode === 'ritual', disabled: !free }));
+      box.insertAdjacentHTML('beforeend', '<p>While priests chant, they shield all eight adjacent tiles from corruption damage. If the ritual breaks, the shield falls immediately.</p>');
       G.rituals.forEach(r => box.insertAdjacentHTML('beforeend', `<p>Ritual at ${r.x + 1},${r.y + 1}: ${r.left} turn${r.left === 1 ? '' : 's'} left, priests ${Math.max(0, r.hp)}/${R.RITUAL.hp}.</p>`));
       const holy = G.tiles.filter(t => t.h > 0).length, fading = G.tiles.filter(t => t.h > 0 && t.h < R.HOLY.turns).length;
       const cut = chapels.length - R.chapelLinks(G).size;
@@ -805,6 +812,13 @@
     const dump = R.dumpAt(G, x, y);
     if (dump) html += dumpDetails(dump);
     else if (t.t !== 'water') html += `<p>${t.c ? `${corruptionWord(t.c)} corruption, strength ${t.c} of 5.` : 'Clean land.'}</p>`;
+    if (t.c && !dump && inSight && (unit || !e || e.stage)) {
+      const loss = -R.groundHealth(G, unit ? e : { x, y });
+      if (loss > 0) html += `<p class="risk">−${loss} HP at turn end. No natural healing. Move or cleanse this tile to avoid damage.</p>`;
+      else if (G.faction === 'humans') html += '<p><b>Ritual protection:</b> No corruption damage while the priests chant. If they fall, damage resumes this turn. No natural healing until the land is clean.</p>';
+      else if (G.faction === 'elves') html += '<p>A Moonwell absorbs the corruption damage here.</p>';
+      else html += '<p>Immune to corruption damage.</p>';
+    }
     if (t.c && inSight && !ui.lens) {
       const risk = R.riseRisk(G, x, y);
       if (risk) html += `<p>${R.DEMONS[risk.type].name}s can ${dump ? 'escape nearby after mining' : 'rise here'}. Chance this turn: ${(risk.chance * 100).toFixed(2)}%.</p>`;
@@ -867,7 +881,7 @@
         html += `<p>${e.fire ? `<b style="color:var(--bad)">On fire.</b> It loses ${R.FIRE.damage} health a turn until it dies, and may set trees touching it alight.` : e.stage === 1 ? `Starts drinking in ${R.TREE.grow[1] - e.age} turn${R.TREE.grow[1] - e.age === 1 ? '' : 's'}.` : e.stage === 2 ? 'Drinks 1 corruption a turn from the tiles next to it.' : 'Drinks 2 corruption a turn from up to 2 tiles away, and seeds a sapling toward the corruption every 4 turns.'}</p>`;
         if (e.stage === 3 && !e.fire && G.siege.state === 'broken') html += '<p><b>The Great Bloom:</b> Roots reach 3 tiles when drinking from the Scar.</p>';
       } else if (G.rituals.includes(e)) {
-        html += `<p>Protect the priests for ${e.left} more turn${e.left === 1 ? '' : 's'}.</p>`;
+        html += `<p>Protect the priests for ${e.left} more turn${e.left === 1 ? '' : 's'}. While they chant, troops on the eight surrounding tiles take no corruption damage.</p>`;
       }
     }
     box.innerHTML = html;
@@ -920,7 +934,13 @@
   function siegeLine() {
     const g = G.siege, left = R.siegeLeft(G);
     if (g.state === 'dormant') return 'It is guarded. Place a building, tree or ritual within 2 tiles of it and its defenders rise in 3 waves, the last led by the Demon Prince. It can\'t be cleansed until they all fall.';
-    if (g.state === 'broken') return G.faction === 'elves' ? 'The Great Bloom: elder roots can reach the Scar from 3 tiles away. Cleanse all nine tiles to win.' : 'Its defenders have fallen. Cleanse all nine tiles to win.';
+    if (g.state === 'broken') {
+      const wave = R.scarWave(G);
+      if (!wave.length) return 'The Scar is clean. End the turn to claim victory.';
+      const foes = wave.map(type => R.DEMONS[type].name).join(' + ');
+      const bloom = G.faction === 'elves' ? ' The Great Bloom lets elder roots reach 3 tiles into the Scar.' : '';
+      return `Eruption ${g.next === 1 ? 'at turn end' : `in ${g.next} turns`}: ${foes}. Cleansing weakens each eruption. Clean all nine tiles to win, even with demons alive.${bloom}`;
+    }
     if (g.wave < R.WAVES.length) return `The siege is on: wave ${g.wave + 1} of ${R.WAVES.length} rises ${g.next === 1 ? 'next turn' : `in ${g.next} turns`}. ${left} defender${left === 1 ? '' : 's'} on the field.`;
     return `The siege is on: every wave has risen. Slay the last ${left} defender${left === 1 ? '' : 's'} to open the Scar.`;
   }
@@ -940,16 +960,18 @@
       if (k === 'c' && G.faction === 'dwarves') $(id).parentElement.title += '. Dump demons leave no shards.';
       if (!$(id).parentElement.hidden) $('income').insertAdjacentHTML('beforeend', `<p><b>${k === 'c' ? 'Crystals' : cap(k)} · ${G.res[k]}</b><br>${$(id).parentElement.title}</p>`);
     }
-    $('sScar').textContent = R.scarRemaining(G);
-    const n = R.turnsToSurge(G), g = G.siege;
+    const n = R.turnsToSurge(G), g = G.siege, remaining = R.scarRemaining(G);
+    $('sScar').textContent = remaining;
     $('sSurge').textContent = n === 1 ? 'next turn' : `${n} turns`;
     $('sSurgeWrap').classList.toggle('warn', n <= 1);
     $('sSurgeWrap').hidden = g.state === 'broken';
+    const imminent = g.state === 'broken' && g.next === 1 && remaining > 0;
+    const eruption = !remaining ? 'clean' : imminent ? 'erupts this turn' : `erupts in ${g.next}`;
     $('sSiege').textContent = g.state === 'dormant' ? 'guarded'
-      : g.state === 'broken' ? 'open'
+      : g.state === 'broken' ? eruption
       : g.wave < R.WAVES.length ? `wave ${g.wave + 1}/${R.WAVES.length} ${g.next === 1 ? 'next turn' : `in ${g.next} turns`}`
       : `${R.siegeLeft(G)} defender${R.siegeLeft(G) === 1 ? '' : 's'} left`;
-    $('sSiege').style.color = g.state === 'active' ? 'var(--bad)' : g.state === 'broken' ? 'var(--good)' : '';
+    $('sSiege').style.color = g.state === 'active' || imminent ? 'var(--bad)' : g.state === 'broken' ? 'var(--good)' : '';
   }
 
   // ---------- drawing ----------
@@ -1432,6 +1454,15 @@
     });
     for (const f of over) f();
     if (play) for (const f of play.fx) f();
+    if (!play && ui.mode === 'move') {
+      const u = G.units.find(e => e.id === ui.unitId);
+      for (const i of targets) {
+        if (fog && !vis[i]) continue;
+        const x = i % R.W, y = Math.floor(i / R.W);
+        const loss = -R.groundHealth(G, { type: u.type, x, y });
+        if (loss > 0) letter(`−${loss}`, (x + 0.5) * T, (y + 0.42) * T, Math.max(11, Math.round(T * 0.36)), '#fff', '#8a1020');
+      }
+    }
     // demons the chosen troop can hit
     if (!play && ui.mode === 'move') for (const d of foes(G.units.find(u => u.id === ui.unitId))) {
       ctx.fillStyle = 'rgba(255, 74, 94, 0.22)'; ctx.fillRect(d.x * T, d.y * T, T, T);
@@ -1444,7 +1475,7 @@
       letter(`+${R.pressBonus(d)}`, bx, by, Math.round(T * 0.3), '#0f2414');
     }
     // siege countdown on the Scar's corner
-    if (G.siege.state === 'active' && G.siege.wave < R.WAVES.length) {
+    if ((open && R.scarRemaining(G)) || (G.siege.state === 'active' && G.siege.wave < R.WAVES.length)) {
       const bx = (R.CENTER + 2) * T - 2, by = (R.CENTER - 1) * T + 2, br = T * 0.24, soon = G.siege.next === 1;
       ctx.fillStyle = soon ? '#ff4a5e' : '#e6c36a'; ctx.beginPath(); ctx.arc(bx - br, by + br, br, 0, Math.PI * 2); ctx.fill();
       letter(String(G.siege.next), bx - br, by + br, Math.round(T * 0.3), '#1a1410');
@@ -1642,8 +1673,8 @@
   // End times relative to release: ready, reach, nock, raise, draw, hold, loose and recover.
   const drawEnds = [-760, -630, -550, -450, -350, -240, 0, 55, 215, 335, 470];
   const spearSteps = [2, 1, 2, 3, 2, 1];
-  // Frames 0–8 follow the attack sheet. 9 and 10 close the stride between footfalls.
-  const ironSteps = [10, 9, 2, 9];
+  // Plant, transfer weight, lift the heel, reach. The axe stays fixed in the gauntlet.
+  const ironSteps = [9, 10, 11, 2];
   // Arrow tip of each elf's full-draw pose on the stage, where the flying arrow starts.
   const nocks = { warden: [203, 155], moonwarden: [207, 164] };
   // Leave room for the Prince's wings and the Paladin's blessing at the edge.
@@ -1755,10 +1786,10 @@
     const knight = kind === 'skeletonBig', templar = kind === 'templar', bones = kind === 'colossus', cannon = kind === 'thunderer';
     const rune = kind === 'runeguard', stone = kind === 'golem', imp = kind === 'imp', brute = kind === 'fiend';
     const hellfire = kind === 'horror', prince = kind === 'prince';
-    const march = 4 * 360, downswing = 50;
+    const march = ironSteps.length * 240, downswing = 50;
     // Seven root intervals separate the Treant's fists from the defender.
     const wave = slam ? 7 * 40 : 0;
-    const impact = hellfire ? 700 + flight : prince ? 1840 : imp ? 1160 : brute ? 1300 : cannon ? 860 + flight : nock ? (kind === 'moonwarden' ? 1050 : 800) + flight : rune ? 1400 : stone ? 1450 : smite ? 2480 : templar ? 1300 : bones ? 2120 : knight ? 1660 : slam ? 2080 + wave : lich ? 1510 + flight : archer ? 1250 + flight : jab ? 1140 : chop ? 670 + march + 400 : slash ? 1550 : 1200;
+    const impact = hellfire ? 700 + flight : prince ? 1840 : imp ? 1160 : brute ? 1300 : cannon ? 860 + flight : nock ? (kind === 'moonwarden' ? 1050 : 800) + flight : rune ? 1400 : stone ? 1450 : smite ? 2480 : templar ? 1300 : bones ? 2120 : knight ? 1660 : slam ? 2080 + wave : lich ? 1510 + flight : archer ? 1250 + flight : jab ? 1140 : chop ? 500 + march + 400 : slash ? 1550 : 1200;
     // The newer attacks recover quickly, like the Imp, so the next fight starts sooner.
     const snappy = templar || cannon || rune || stone || nock || brute || hellfire || prince;
     const duration = impact + (jab || snappy ? 700 : 860);
@@ -2305,11 +2336,11 @@
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 42 - lift / 3, 6, 0, 0, 7); g.fill();
         g.drawImage(spearJab, frame % 3 * 288, Math.floor(frame / 3) * 168, 288, 168, foot - 112, 85 - lift, 288, 168);
       } else if (chop) {
-        // Slow into each planted boot, then push off for the next step.
+        // Ease through each footfall without stopping the whole body between steps.
         const advance = ramp(-400 - march, march), phase = advance * 4 % 1;
-        const travel = advance - Math.sin(phase * 2 * Math.PI) / (8 * Math.PI);
+        const travel = advance - Math.sin(phase * 2 * Math.PI) / (16 * Math.PI);
         let frame = 0;
-        if (stepping) frame = ironSteps[Math.floor(back * ironSteps.length)];
+        if (stepping) frame = ironSteps[Math.floor((1 - back) * 8) % 4];
         else if (t >= 510) frame = 0;
         else if (t >= 320) frame = 8;
         else if (t >= 140) frame = 7;
@@ -2318,7 +2349,7 @@
         else if (t >= -250) frame = 4;
         else if (t >= -400) frame = 3;
         else if (t >= -400 - march) frame = ironSteps[Math.floor(phase * ironSteps.length)];
-        else if (ms >= 500) frame = 1;
+        else if (ms >= 350) frame = 1;
         const foot = plant(home + (227 + extra) * travel + 15 * (ramp(-downswing, downswing) - ramp(300, 220)));
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 62, 8, 0, 0, 7); g.fill();
         if (frame === 5 || (frame === 6 && t < 65)) {
@@ -2885,6 +2916,11 @@
     },
     strikes(hits) {
       battles(hits, 0, true);
+    },
+    exposure(hits) {
+      // Fire has already resolved, so don't redraw a Treant that burned to death.
+      play.view.units = play.view.units.filter(u => u.hp > 0);
+      for (const { to, dmg } of hits) hurt(0, to, dmg);
     },
     depleted(ids) {
       const first = find(ids[0]);
