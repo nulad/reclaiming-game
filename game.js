@@ -1646,18 +1646,60 @@
   const ironSteps = [10, 9, 2, 9];
   // Arrow tip of each elf's full-draw pose on the stage, where the flying arrow starts.
   const nocks = { warden: [203, 155], moonwarden: [207, 164] };
+  // Leave room for the Prince's wings and the Paladin's blessing at the edge.
+  const outward = kind => kind === 'prince' || kind === 'paladin' ? 10 : 24;
   const demonMoves = {
     imp: { name: 'Diving claws', color: '#ff8981' },
     fiend: { name: 'Ground smash', color: '#ffad56' },
     horror: { name: 'Hellfire', color: FIREBALL },
     prince: { name: 'Infernal cleave', color: '#ff405b' },
   };
-  function duel(hit, at = 0, progress = '') {
+  function battles(hits, at = 0, automatic = false) {
+    const gap = Math.min(110, 700 / hits.length);
+    let onMap = false;
+    for (let i = 0; i < hits.length;) {
+      const start = i++;
+      while (hits[i]?.counter || hits[i]?.second) i++;
+      const first = hits[start];
+      if (automatic && i === start + 1) {
+        attack(at, first);
+        at += gap;
+        onMap = true;
+        continue;
+      }
+      if (onMap) at += 300;
+      onMap = false;
+      const d = first.defender || find(first.to);
+      const terrain = R.tile(play.view, d.x, d.y).t;
+      const backdrop = R.isScar(d.x, d.y) ? stages.scar : terrain === 'mountain' ? stages.ridge :
+        terrain === 'forest' ? stages.forest : R.touchesWater(play.view, d.x, d.y) ? stages.shore : stages.plains;
+      const clips = hits.slice(start, i).map((hit, j) => duel(hit, backdrop,
+        hits.length > 1 ? `${start + j + 1}/${hits.length}` : ''));
+      for (const [j, clip] of clips.entries()) {
+        const last = j === clips.length - 1;
+        const from = j ? 280 : 0;
+        const windup = clip.impact - from;
+        const lead = j ? Math.min(clip.counterLead, windup * 0.55) : windup;
+        const duration = lead + (last ? clip.duration - clip.impact : clip.recovery);
+        cue(at, duration, k => {
+          const elapsed = k * duration;
+          const ms = elapsed < lead ? from + windup * elapsed / lead : clip.impact + elapsed - lead;
+          const panel = $('battle');
+          panel.hidden = false;
+          panel.style.opacity = Math.min(j ? 1 : elapsed / 90, 1, last ? (duration - elapsed) / 130 : 1);
+          clip.draw(ms, !last);
+        }, end => {
+          if (last) $('battle').hidden = true;
+          clip.resolve(end);
+        });
+        at += duration;
+      }
+      if (first.destroyed) at += 110 + COLLAPSE;
+    }
+  }
+  function duel(hit, backdrop, progress) {
     const { by, to, dmg = 0, fire, counter, second, defender, rattle, endure, devour, souls } = hit;
     const u = find(by), d = defender || find(to), panel = $('battle');
-    const terrain = R.tile(play.view, d.x, d.y).t;
-    const backdrop = R.isScar(d.x, d.y) ? stages.scar : terrain === 'mountain' ? stages.ridge :
-      terrain === 'forest' ? stages.forest : R.touchesWater(play.view, d.x, d.y) ? stages.shore : stages.plains;
     let reaction = counter ? 'Counterattack' : second ? 'Twin shot' : '';
     if (hit.veil) reaction = 'Forest Veil';
     else if (hit.roots) reaction = counter ? 'Counter · Entangling Roots' : 'Entangling Roots';
@@ -1666,22 +1708,15 @@
     else if (devour) reaction = `Devour · +${devour} HP`;
     else if (souls) reaction = `Soul Harvest · +${souls}`;
     const clip = battleClip(panel, u, d, backdrop, dmg, fire, progress, reaction, (devour || 0) - (rattle || 0));
-    const duration = clip.duration * (counter || second ? 0.65 : 1);
-    cue(at, duration, k => {
-      const ms = k * clip.duration;
-      panel.hidden = false;
-      panel.style.opacity = Math.min(ms / 90, 1, (clip.duration - ms) / 130);
-      clip.draw(ms);
-    }, end => {
-      panel.hidden = true;
+    function resolve(end) {
       if (defender) Object.assign(find(to), defender);
       if (fire) d.fire = true;
       if (dmg) hurt(end, to, dmg);
       if (rattle) hurt(end, by, rattle);
       if (devour) u.hp += devour;
       if (endure) find(to).carry -= 2;
-    });
-    return at + duration;
+    }
+    return { ...clip, resolve };
   }
   function battleClip(panel, u, d, backdrop, dmg, fire, progress, reaction, healthChange = 0) {
     const g = panel.querySelector('canvas').getContext('2d'), shot = SHOT[u.type], demon = demonMoves[u.type];
@@ -1690,6 +1725,7 @@
       d.stage ? { name: ['', 'Sapling', 'Young tree', 'Elder tree'][d.stage], hp: R.TREE.hp[d.stage] } : { name: 'Ritual', hp: R.RITUAL.hp });
     const defender = d.stage ? `tree${d.stage}` : d.type ? spriteOf(d) : 'ritual';
     const kind = spriteOf(u), nock = nocks[kind];
+    const targetShift = outward(defender), gap = outward(kind) + targetShift;
     const archer = kind === 'archer', lich = kind === 'lich';
     const flight = archer ? 170 : lich ? 300 : kind === 'horror' ? 220 : kind === 'thunderer' ? 150 : nock ? 160 : 210;
     const smite = kind === 'paladin';
@@ -1703,7 +1739,6 @@
       g.translate(0, -Math.round(lift));
       g.rotate(tilt);
       if (demon) g.scale(-1, 1); // the stage is mirrored, but the sprites still face their opponents
-      if (name === 'imp' || name === 'fiend' || name === 'horror') g.scale(-1, 1);
       const img = sprite(name, w, h, white);
       g.scale(scale, scale); g.translate(-w / 2, -h);
       g.drawImage(img, 0, 0);
@@ -1720,39 +1755,112 @@
     const knight = kind === 'skeletonBig', templar = kind === 'templar', bones = kind === 'colossus', cannon = kind === 'thunderer';
     const rune = kind === 'runeguard', stone = kind === 'golem', imp = kind === 'imp', brute = kind === 'fiend';
     const hellfire = kind === 'horror', prince = kind === 'prince';
-    const march = 3 * 360, downswing = 50;
+    const march = 4 * 360, downswing = 50;
     // Seven root intervals separate the Treant's fists from the defender.
     const wave = slam ? 7 * 40 : 0;
-    const impact = hellfire ? 700 + flight : prince ? 1400 : imp ? 1160 : brute ? 1300 : cannon ? 860 + flight : nock ? (kind === 'moonwarden' ? 1050 : 800) + flight : rune ? 1400 : stone ? 1450 : smite ? 2480 : templar ? 1300 : bones ? 2120 : knight ? 1660 : slam ? 2080 + wave : lich ? 1510 + flight : archer ? 1250 + flight : jab ? 1140 : chop ? 670 + march + 400 : slash ? 1550 : 1200;
+    const impact = hellfire ? 700 + flight : prince ? 1840 : imp ? 1160 : brute ? 1300 : cannon ? 860 + flight : nock ? (kind === 'moonwarden' ? 1050 : 800) + flight : rune ? 1400 : stone ? 1450 : smite ? 2480 : templar ? 1300 : bones ? 2120 : knight ? 1660 : slam ? 2080 + wave : lich ? 1510 + flight : archer ? 1250 + flight : jab ? 1140 : chop ? 670 + march + 400 : slash ? 1550 : 1200;
     // The newer attacks recover quickly, like the Imp, so the next fight starts sooner.
     const snappy = templar || cannon || rune || stone || nock || brute || hellfire || prince;
     const duration = impact + (jab || snappy ? 700 : 860);
     const release = impact - (hellfire ? flight : prince ? 70 : imp ? 160 : brute ? 70 : templar ? 55 : rune ? 50 : stone ? 60 : bones ? 70 : smite || chop ? downswing : knight ? 100 : slash ? 85 : slam ? 105 + wave : jab ? 60 : shot ? flight : 155);
     const heavy = chop || slam || smite || bones || stone || rune || brute || prince;
-    function draw(ms) {
+    const crush = smite || bones || stone || prince;
+    const stop = !dmg || calm.matches ? 0 : crush ? 100 : heavy ? 80 : cannon || knight || lich || hellfire ? 60 : 40;
+    const massive = ['golem', 'treant', 'colossus', 'prince'].includes(defender);
+    // Finish the natural hop or recoil before the next strike. Marching units step back.
+    const recovery = jab ? 430 : templar ? 550 : lich ? 610 : shot || hellfire ? 520 : imp ? 860 : 800;
+    // Reveal more of the backdrop above the original 320px stage, keeping feet and effects aligned.
+    const headroom = g.canvas.height - 320;
+    function scaleAt(foot, scale) {
+      g.translate(foot, 253); g.scale(scale, scale); g.translate(-foot, -253);
+    }
+    let defenderPose;
+    function draw(ms, returning = false) {
+      // Hold the contact frame on the clip clock, including when scrubbing or skipping.
+      ms -= Math.min(stop, Math.max(0, ms - impact));
       // Earlier attacks in this queue have now updated the replay's health.
       const left = Math.max(0, d.hp - dmg);
       const t = ms - impact, ramp = (start, span) => Math.min(1, Math.max(0, (t - start) / span));
-      g.fillStyle = '#28192e'; g.fillRect(0, 0, 640, 320);
+      g.fillStyle = '#28192e'; g.fillRect(0, 0, 640, g.canvas.height);
       g.save();
       const groundTime = t + wave;
-      const shake = heavy && groundTime >= 0 ? (1 - ramp(-wave, slam ? 280 : 180)) * Math.sin(groundTime / 12) : 0;
+      const shake = slam && groundTime >= 0 ? (1 - ramp(-wave, wave)) * Math.sin(groundTime / 12) : 0;
+      const jolt = t >= 0 ? (1 - ramp(0, 190)) ** 2 * Math.sin(t / 15) * stop / 16 : 0;
+      const downward = slam || brute || bones || smite || chop || prince;
       // Heavy footfalls jolt the ground before the blow.
       const thud = Math.max(0, ...(bones ? [760, 1260] : stone ? [600, 950] : brute ? [510, 670, 830] : prince ? [650, 950] : cannon ? [release] : []).map(at => ms >= at ? Math.max(0, 1 - (ms - at) / 140) : 0));
-      g.translate(0, Math.round(5 * shake + 3 * thud * Math.sin(ms / 10)));
-      if (backdrop.naturalWidth) g.drawImage(backdrop, 0, 0);
+      g.translate(Math.round((demon ? -1 : 1) * jolt * (downward ? 0.35 : 1)),
+        headroom + Math.round(5 * shake + 3 * thud * Math.sin(ms / 10) + (downward ? jolt : 0)));
+      if (backdrop.naturalWidth) g.drawImage(backdrop, -5, 0, 650, backdrop.naturalHeight);
+      if (prince) {
+        // Eclipse the terrain only. The fighters and health bars stay readable.
+        g.save();
+        g.globalAlpha = ramp(-1060, 660) - ramp(40, 460);
+        const dusk = g.createLinearGradient(0, 0, 0, 260);
+        dusk.addColorStop(0, '#100520f5'); dusk.addColorStop(0.65, '#310927c9'); dusk.addColorStop(1, '#ac261475');
+        g.fillStyle = dusk; g.fillRect(-5, 0, 650, 280);
+        g.restore();
+      }
       if (demon) { g.translate(640, 0); g.scale(-1, 1); }
-      const kick = Math.sin(Math.PI * ramp(heavy ? 100 : 0, 340));
+      // Keep the strike and its effects in the target's coordinates, even on a counter.
+      g.translate(targetShift, 0);
+      const kick = stop ? Math.sin(Math.PI * ramp(0, heavy ? 420 : 240) ** 0.65) : 0;
       g.save();
       if (!left) g.globalAlpha = 1 - ramp(220, 320);
-      const recoil = R.BUILDINGS[d.type] || !d.type ? 0.15 * kick : kick;
-      fighter(defender, 500 + 28 * recoil, 9 * recoil, 0.23 * recoil, t >= 0 && t < 80);
+      if (R.UNITS[d.type] || R.DEMONS[d.type]) {
+        // Use the same opening pose and foot placement even when there's no counter.
+        defenderPose ??= battleClip(panel, d, u, backdrop).actor;
+        const recoil = kick * (massive ? 0.38 : 1);
+        const stagger = recoil * (heavy || cannon ? 1 : 0.48);
+        const kneel = smite && defender === 'fiend';
+        const sink = smite && !kneel ? recoil * 0.26 : downward ? recoil * 0.12 : 0;
+        const lift = stone ? Math.round(32 * recoil) : 0;
+        // The Lich's trailing cloak already reaches almost to the frame edge.
+        g.translate(502 + Math.round((defender === 'lich' ? 7 : 13) * stagger), 253);
+        g.rotate(smite ? -0.18 * recoil : 0.14 * stagger);
+        g.scale(-1, 1 - sink); g.translate(-138, -253);
+        if (lich && t > 0 && t < 440) {
+          const soul = Math.sin(Math.PI * ramp(0, 440));
+          g.save(); g.globalAlpha *= 0.65 * soul;
+          g.filter = 'brightness(2) sepia(1) saturate(5) hue-rotate(60deg)';
+          g.translate(32 * soul, -48 * soul);
+          defenderPose(0, false, ms, 0, true);
+          g.restore();
+        }
+        if (t >= 0 && t < 40) g.filter = 'brightness(4)';
+        if (lift) {
+          g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(138, 253, 50 - lift / 2, 6, 0, 0, 7); g.fill();
+          g.translate(0, -lift);
+        }
+        const hurtPose = kneel && kick > 0.4 ? 6 : defender === 'fiend' && stagger > 0.6 ? 7 : 0;
+        defenderPose(0, false, ms, 0, !!lift, hurtPose);
+      } else fighter(defender, 500 + 4 * kick, 0, 0.03 * kick, t >= 0 && t < 40);
       g.restore();
+      g.save();
+      actor(returning && t >= recovery - 30 ? 0 : ms, returning, ms, gap);
+      g.restore();
+      effects(t, ramp);
+      g.restore();
+      hud(t, ramp, left);
+    }
+    function actor(ms, returning, clock, extra = 0, shadowless = false, hurtPose = 0) {
+      const t = ms - impact, groundTime = t + wave;
+      const ramp = (start, span) => Math.min(1, Math.max(0, (t - start) / span));
+      const back = returning ? ramp(320, recovery - 320) : 0;
+      const stepping = back > 0.15 && back < 0.95;
+      const strideFrame = back < 0.55 ? 2 : 1;
+      // The defender's resting pose is already positioned by draw(). Only the
+      // attacker has extra ground to cover, either on foot or by projectile.
+      const stationary = shot || hellfire || slam;
+      if (stationary) g.translate(-extra, 0);
+      const home = stationary ? 138 : 138 - extra;
+      const plant = x => Math.round(x + (home - x) * back * back * (3 - 2 * back));
       if (smite) {
-        const advance = 94 * (ramp(1450 - impact, 300) + ramp(1840 - impact, 300));
-        const foot = Math.round(138 + advance + 44 * (ramp(-downswing, downswing) - ramp(350, 190)));
+        const advance = (94 + extra / 2) * (ramp(1450 - impact, 300) + ramp(1840 - impact, 300));
+        const foot = plant(home + advance + 44 * (ramp(-downswing, downswing) - ramp(350, 190)));
         let frame = 0;
-        if (t >= 630) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (t >= 630) frame = 0;
         else if (t >= 380) frame = 8;
         else if (t >= 110) frame = 7;
         else if (t >= 0) frame = 6;
@@ -1767,6 +1875,67 @@
         else if (ms >= 560) frame = 4;
         else if (ms >= 400) frame = 3;
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 59, 7, 0, 0, 7); g.fill();
+        // Sacred Ground stays at his feet, even while he waits to counter.
+        g.save(); g.translate(foot, 253);
+        const crown = ramp(400 - impact, 360) - ramp(0, 180);
+        const spread = Math.sin(Math.PI / 2 * ramp(960 - impact, 360));
+        const glow = g.createRadialGradient(0, -44, 0, 0, -44, 100);
+        glow.addColorStop(0, '#ffbc36a8'); glow.addColorStop(1, '#ffac2500');
+        g.fillStyle = glow; g.fillRect(-100, -144, 200, 155);
+        g.shadowColor = '#ffb92b'; g.shadowBlur = 5;
+        for (const radius of [84, 98]) {
+          g.strokeStyle = radius === 84 ? '#fff9bd' : '#ffce54'; g.lineWidth = 2;
+          g.beginPath(); g.ellipse(0, -2, radius, radius / 8, 0, 0, 7); g.stroke();
+        }
+        for (let i = 0; i < 24; i++) {
+          const q = (clock / 1750 + i * 0.618) % 1, x = Math.round(91 * Math.sin(i * 7.9));
+          const y = -Math.round(q * (110 + i % 5 * 14));
+          g.fillStyle = i % 3 ? '#ffdc78' : '#fffbd6';
+          g.globalAlpha = Math.sin(Math.PI * q);
+          g.fillRect(x, y, 3, i % 3 ? 5 : 11);
+          if (!(i % 3)) g.fillRect(x - 3, y + 4, 9, 3);
+        }
+        if (crown > 0) {
+          g.save(); g.globalAlpha = crown; g.translate(4, -108);
+          g.rotate(ms / 2200); g.scale(0.6 + 0.4 * crown, 0.6 + 0.4 * crown);
+          for (const r of [60, 66]) {
+            g.strokeStyle = r === 60 ? '#fffad1' : '#ffc447';
+            g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke();
+          }
+          g.fillStyle = '#ffe58a';
+          for (let i = 0; i < 32; i++) {
+            g.rotate(Math.PI / 16); g.beginPath(); g.moveTo(-3, -66);
+            g.lineTo(0, i % 4 ? -73 : -82); g.lineTo(3, -66); g.fill();
+          }
+          g.restore();
+        }
+        // The wings unfold only once the blessing reaches the hammer.
+        if (spread && t < 360) {
+          const burst = ramp(0, 360);
+          for (const side of [-1, 1]) {
+            g.save(); g.scale(side, 1); g.globalAlpha = 1 - ramp(0, 90);
+            for (let i = 0; i < 6; i++) {
+              const x = 28 + (91 - i * 6) * spread, y = -72 - (116 - i * 19) * spread;
+              const feather = g.createLinearGradient(12, -57, x, y);
+              feather.addColorStop(0, '#ffac2944'); feather.addColorStop(0.7, '#ffcb55dd'); feather.addColorStop(1, '#ffffde');
+              g.fillStyle = feather; g.strokeStyle = '#fff4b9bb';
+              g.beginPath(); g.moveTo(8, -64 + i * 6); g.quadraticCurveTo(36, -142 + i * 16, x, y);
+              g.quadraticCurveTo(x - 12, y + 34, 38, -74 + i * 8); g.closePath(); g.fill(); g.stroke();
+            }
+            if (burst) {
+              // Leave the fragments at the point of impact as the hammer recoils.
+              g.translate(side * (370 - foot), 0); g.globalAlpha = 1 - burst;
+              for (let i = 0; i < 24; i++) {
+                g.save(); g.translate(41 + i % 7 * 11 + burst * (40 + i % 5 * 16),
+                  -75 - i * 37 % 102 - 32 * Math.sin(Math.PI * burst) + 92 * burst * burst);
+                g.rotate(i + burst * 5); g.fillStyle = i % 2 ? '#ffca43' : '#fffbd6';
+                g.fillRect(-2, -6, 4, 12 - 8 * burst); g.restore();
+              }
+            }
+            g.restore();
+          }
+        }
+        g.restore();
         g.drawImage(paladinSmite, frame % 3 * 256, Math.floor(frame / 3) * 176, 256, 176, foot - 120, 77, 256, 176);
         // The blessing reaches the raised hammer before the inlay ignites.
         const [hx, hy] = hammerSun[frame];
@@ -1790,10 +1959,11 @@
         g.restore();
       } else if (knight) {
         // March behind the shield, brace, then drive the blade up through the target.
-        const advance = 87 * (ramp(-1100, 260) + ramp(-740, 260));
-        const foot = Math.round(138 + advance + 46 * (ramp(-100, 100) - ramp(260, 190)));
+        const advance = (87 + extra / 2) * (ramp(-1100, 260) + ramp(-740, 260));
+        const foot = plant(home + advance + 46 * (ramp(-100, 100) - ramp(260, 190)));
         let frame = 0;
-        if (t >= 530) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (t >= 530) frame = 0;
         else if (t >= 280) frame = 8;
         else if (t >= 100) frame = 7;
         else if (t >= 0) frame = 6;
@@ -1808,9 +1978,10 @@
       } else if (slash) {
         // Two hurried steps, a hitch, then one long stride into the cut.
         const advance = 64 * ramp(-1050, 220) + 48 * ramp(-790, 140) + 76 * ramp(-520, 210);
-        const foot = Math.round(138 + advance + 33 * (ramp(-85, 85) - ramp(230, 160)));
+        const foot = plant(home + advance * (1 + extra / 188) + 33 * (ramp(-85, 85) - ramp(230, 160)));
         let frame = 0;
-        if (t >= 450) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (t >= 450) frame = 0;
         else if (t >= 240) frame = 8;
         else if (t >= 75) frame = 7;
         else if (t >= 0) frame = 6;
@@ -1832,9 +2003,10 @@
         // Each root foot settles before the next one lifts. Hold the fists down through the shockwave.
         const stride = ramp(-1580 - wave, 960);
         const travel = stride - Math.sin(4 * Math.PI * stride) / (4 * Math.PI);
-        const foot = Math.round(138 + 64 * travel + 8 * (ramp(-105 - wave, 105) - ramp(320 - wave, 240)));
+        const foot = plant(138 + 64 * travel + 8 * (ramp(-105 - wave, 105) - ramp(320 - wave, 240)));
         let frame = 0;
-        if (groundTime >= 560) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (groundTime >= 560) frame = 0;
         else if (groundTime >= 320) frame = 8;
         else if (groundTime >= 0) frame = 7;
         else if (ms >= release) frame = 6;
@@ -1843,6 +2015,7 @@
         else if (groundTime >= -1100) frame = 3;
         else if (groundTime >= -1340) frame = 2;
         else if (groundTime >= -1580) frame = 1;
+        scaleAt(foot, 1.2);
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 70, 9, 0, 0, 7); g.fill();
         g.drawImage(treantSlam, frame % 3 * 240, Math.floor(frame / 3) * 168, 240, 168, foot - 90, 85, 240, 168);
         if (groundTime >= 0 && groundTime < 620) {
@@ -1870,8 +2043,10 @@
         else if (t >= -250) frame = 4;
         else if (t >= -380) frame = 3;
         else if (t >= -900) frame = Math.floor(advance * 3) % 2 ? 2 : 1;
-        const foot = Math.round(138 + (162 * travel - 10 * ramp(-380, 120) + 57 * ramp(-55, 55)) * (1 - hop));
-        const lift = Math.round(40 * Math.sin(Math.PI * hop));
+        // Match helmet height, not the tip of the glaive, to the other infantry.
+        const foot = Math.round(home + ((136 + extra) * travel - 10 * ramp(-380, 120) + 57 * ramp(-55, 55)) * (1 - hop));
+        const lift = Math.round(30 * Math.sin(Math.PI * hop));
+        scaleAt(foot, 1.2);
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 44 - lift / 3, 6, 0, 0, 7); g.fill();
         if (frame === 5 || (frame === 6 && t < 60)) {
           // A level streak along the shaft, gone by the end of the hit stop.
@@ -1884,7 +2059,8 @@
         // Two dragging steps that land hard, a long rear-up, then both fists come down at once.
         const step = start => { const q = ramp(start - impact, 260); return q * q * (3 - 2 * q); };
         let frame = 0;
-        if (t >= 700) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (t >= 700) frame = 0;
         else if (t >= 450) frame = 8;
         else if (t >= 120) frame = 7;
         else if (t >= 0) frame = 6;
@@ -1895,7 +2071,8 @@
         else if (ms >= 1000) frame = 1;
         else if (ms >= 760) frame = 2;
         else if (ms >= 500) frame = 1;
-        const foot = Math.round(138 + 75 * (step(500) + step(1000)) - 8 * ramp(1500 - impact, 200) + 40 * ramp(-70, 70) - 30 * ramp(450, 250));
+        const foot = plant(home + (75 + extra / 2) * (step(500) + step(1000)) - 8 * ramp(1500 - impact, 200) + 40 * ramp(-70, 70) - 30 * ramp(450, 250));
+        scaleAt(foot, 1.2);
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 74, 9, 0, 0, 7); g.fill();
         g.drawImage(colossusSlam, frame % 3 * 240, Math.floor(frame / 3) * 194, 240, 194, foot - 99, 63, 240, 194);
       } else if (cannon) {
@@ -1937,7 +2114,8 @@
         const advance = ramp(-1000, 600), phase = advance * 4 % 1;
         const travel = advance - Math.sin(phase * 2 * Math.PI) / (8 * Math.PI);
         let frame = 0;
-        if (t >= 460) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (t >= 460) frame = 0;
         else if (t >= 280) frame = 8;
         else if (t >= 100) frame = 7;
         else if (t >= 0) frame = 6;
@@ -1945,14 +2123,16 @@
         else if (t >= -240) frame = 4;
         else if (t >= -400) frame = 3;
         else if (t >= -1000) frame = Math.floor(advance * 4) % 2 ? 2 : 1;
-        const foot = Math.round(138 + 200 * travel + 17 * Math.sqrt(ramp(-400, 70)) + 40 * ramp(-50, 50) - 25 * ramp(280, 180));
+        const foot = plant(home + (200 + extra) * travel + 17 * Math.sqrt(ramp(-400, 70)) + 40 * ramp(-50, 50) - 25 * ramp(280, 180));
+        scaleAt(foot, 1.15);
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 44, 6, 0, 0, 7); g.fill();
         g.drawImage(runeguardCleave, frame % 3 * 183, Math.floor(frame / 3) * 127, 183, 127, foot - 81, 130, 183, 127);
       } else if (stone) {
         // Two grinding steps, a slow twist away from the target, then one straight punch.
         const step = start => { const q = ramp(start - impact, 250); return q * q * (3 - 2 * q); };
         let frame = 0;
-        if (t >= 500) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (t >= 500) frame = 0;
         else if (t >= 320) frame = 8;
         else if (t >= 100) frame = 7;
         else if (t >= 0) frame = 6;
@@ -1963,12 +2143,13 @@
         else if (ms >= 700) frame = 1;
         else if (ms >= 600) frame = 2;
         else if (ms >= 350) frame = 1;
-        const foot = Math.round(138 + 75 * (step(350) + step(700)) - 10 * ramp(1040 - impact, 150) + 47 * ramp(-60, 60) - 25 * ramp(320, 180));
+        const foot = plant(home + (75 + extra / 2) * (step(350) + step(700)) - 10 * ramp(1040 - impact, 150) + 47 * ramp(-60, 60) - 25 * ramp(320, 180));
+        scaleAt(foot, 1.2);
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 70, 9, 0, 0, 7); g.fill();
         g.drawImage(golemPunch, frame % 3 * 234, Math.floor(frame / 3) * 147, 234, 147, foot - 94, 110, 234, 147);
       } else if (imp) {
         // Flap in place, rise, tuck, then dive claws first and swoop away.
-        const dive = ramp(-160, 160) ** 2, away = ramp(120, 400), home = ramp(320, 540);
+        const dive = ramp(-160, 160) ** 2, away = ramp(120, 400), retreat = ramp(320, 540);
         let frame = ms % 220 < 110 ? 0 : 1;
         if (t >= 520) frame = 8;
         else if (t >= 320) frame = 7;
@@ -1978,9 +2159,9 @@
         else if (ms >= 820) frame = 3;
         else if (ms >= 600) frame = 2;
         const rise = ramp(600 - impact, 220);
-        const cx = Math.round(138 - 15 * rise + 307 * dive - 120 * away - 110 * home);
-        const cy = Math.round(160 + 6 * Math.sin(ms / 70) * (1 - rise) - 40 * rise + 70 * dive - 60 * away + 30 * home);
-        g.fillStyle = '#170b2466'; g.beginPath(); g.ellipse(cx, 253, 26, 4, 0, 0, 7); g.fill();
+        const cx = plant(home - 15 * rise + (307 + extra) * dive - 120 * away - (110 + extra) * retreat);
+        const cy = Math.round(160 + 6 * Math.sin(ms / 70) * (1 - rise) - 40 * rise + 70 * dive - 60 * away + 30 * retreat);
+        g.fillStyle = '#170b2466'; g.beginPath(); g.ellipse(cx, 253, 26, 4, 0, 0, 7); if (!shadowless) g.fill();
         g.drawImage(impDive, frame % 3 * 128, Math.floor(frame / 3) * 103, 128, 103, cx - 63, cy - 45, 128, 103);
         if (t > -30 && t < 220) {
           g.strokeStyle = tint; g.lineWidth = 5; g.globalAlpha = 1 - ramp(40, 180);
@@ -1993,17 +2174,18 @@
         // Three stomps, a deep crouch, a leap, and both fists into the ground.
         const charge = ramp(350 - impact, 480), phase = charge * 3 % 1;
         const travel = charge - Math.sin(phase * 2 * Math.PI) / (6 * Math.PI), leap = ramp(-290, 290);
-        let frame = 0;
-        if (t >= 480) frame = 0;
+        let frame = hurtPose;
+        if (stepping) frame = strideFrame;
+        else if (t >= 480) frame = 0;
         else if (t >= 260) frame = 7;
         else if (t >= 0) frame = 6;
         else if (ms >= release) frame = 5;
         else if (t >= -290) frame = 4;
         else if (t >= -470) frame = 3;
         else if (ms >= 350) frame = Math.floor(charge * 3) % 2 ? 2 : 1;
-        const foot = Math.round(138 + 132 * travel - 6 * ramp(-470, 100) + 86 * leap - 20 * ramp(480, 180));
+        const foot = plant(home + (132 + extra) * travel - 6 * ramp(-470, 100) + 86 * leap - 20 * ramp(480, 180));
         const lift = Math.round(55 * Math.sin(Math.PI * leap));
-        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 50 - lift / 4, 7, 0, 0, 7); g.fill();
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 50 - lift / 4, 7, 0, 0, 7); if (!shadowless) g.fill();
         g.drawImage(fiendSmash, frame % 3 * 193, Math.floor(frame / 3) * 149, 193, 149, foot - 90, 108 - lift, 193, 149);
         if (t >= 0 && t < 360) {
           const q = ramp(0, 360);
@@ -2022,17 +2204,18 @@
         else if (sprayed >= 0) frame = 4;
         else if (ms >= 470) frame = 2;
         else if (ms >= 300) frame = 1;
-        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(138, 253, 44, 6, 0, 0, 7); g.fill();
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(138, 253, 44, 6, 0, 0, 7); if (!shadowless) g.fill();
         g.drawImage(horrorHurl, frame % 3 * 204, Math.floor(frame / 3) * 149, 204, 149, 64, 108, 204, 149);
         if (sprayed >= 0 && sprayed < spray + flight) {
           // A glowing cone joins the hands to the flame front, and a flame leaves the hands every 3 ms, widening as it flies.
           const front = Math.min(1, sprayed / flight), tail = Math.max(0, (sprayed - spray) / flight);
           g.save();
-          const cone = g.createLinearGradient(258, 0, 474, 0);
+          const reach = 216 + extra;
+          const cone = g.createLinearGradient(258, 0, 258 + reach, 0);
           cone.addColorStop(0, '#fff4a4cc'); cone.addColorStop(0.5, '#ff9a2e88'); cone.addColorStop(1, '#ff491744');
           g.fillStyle = cone; g.beginPath();
-          g.moveTo(258 + 216 * tail, 170 + 16 * tail - 4 - 30 * tail); g.lineTo(258 + 216 * front, 170 + 16 * front - 4 - 30 * front);
-          g.lineTo(258 + 216 * front, 170 + 16 * front + 4 + 30 * front); g.lineTo(258 + 216 * tail, 170 + 16 * tail + 4 + 30 * tail); g.fill();
+          g.moveTo(258 + reach * tail, 170 + 16 * tail - 4 - 30 * tail); g.lineTo(258 + reach * front, 170 + 16 * front - 4 - 30 * front);
+          g.lineTo(258 + reach * front, 170 + 16 * front + 4 + 30 * front); g.lineTo(258 + reach * tail, 170 + 16 * tail + 4 + 30 * tail); g.fill();
           g.shadowColor = FIREBALL; g.shadowBlur = 10;
           for (let i = 0; i * 3 < spray; i++) {
             const q = (sprayed - 3 * i) / flight;
@@ -2040,7 +2223,7 @@
             const drift = Math.sin(i * 2.4) * q, flicker = Math.sin(i * 7.1 + ms / 25);
             g.globalAlpha = 1 - q ** 3;
             g.fillStyle = q < 0.2 || Math.abs(drift) < 0.1 ? '#fff4a4' : Math.abs(drift) > 0.4 ? '#ff4917' : i % 2 ? '#ffab29' : '#ff7a2a';
-            g.beginPath(); g.arc(258 + 216 * q, 170 + 16 * q + 40 * drift + 3 * flicker, 3 + 10 * q + 2 * flicker, 0, 7); g.fill();
+            g.beginPath(); g.arc(258 + reach * q, 170 + 16 * q + 40 * drift + 3 * flicker, 3 + 10 * q + 2 * flicker, 0, 7); g.fill();
           }
           g.restore();
         }
@@ -2048,7 +2231,8 @@
         // Two unhurried strides, wings open to their full span, then one cleave.
         const step = start => { const q = ramp(start - impact, 300); return q * q * (3 - 2 * q); };
         let frame = 0;
-        if (t >= 520) frame = 0;
+        if (stepping) frame = strideFrame;
+        else if (t >= 520) frame = 0;
         else if (t >= 320) frame = 8;
         else if (t >= 100) frame = 7;
         else if (t >= 0) frame = 6;
@@ -2057,20 +2241,53 @@
         else if (ms >= 950) frame = 3;
         else if (ms >= 650) frame = 2;
         else if (ms >= 350) frame = 1;
-        const foot = Math.round(138 + 76 * (step(350) + step(650)) - 10 * ramp(950 - impact, 150) + 48 * ramp(-70, 70) - 25 * ramp(320, 200));
-        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 70, 8, 0, 0, 7); g.fill();
-        if (frame === 5 || (frame === 6 && t < 90)) {
-          // The blade's path from overhead to the ground, gone by the end of the hit stop.
-          // The arc passes through the sword tip of the cleave and impact poses.
-          const end = -1.6 + 1.43 * ramp(-70, 70) + 0.72 * ramp(0, 40);
-          g.save(); g.globalAlpha = 1 - ramp(20, 70);
-          for (const [width, color] of [[16, tint], [8, '#ff9728'], [3, '#fff7b6']]) {
-            g.strokeStyle = color; g.lineWidth = width; g.beginPath();
-            g.arc(foot + 20, 175, 160, Math.max(-1.6, end - 1.3), end); g.stroke();
+        const foot = plant(home + (76 + extra / 2) * (step(350) + step(650)) - 10 * ramp(950 - impact, 150) + 48 * ramp(-70, 70) - 25 * ramp(320, 200));
+        scaleAt(foot, 1.08);
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 70, 8, 0, 0, 7); if (!shadowless) g.fill();
+        if (frame === 4) {
+          const charge = ramp(-740, 540);
+          g.save(); g.globalAlpha = charge;
+          const blaze = g.createRadialGradient(foot, 138, 28, foot, 138, 145);
+          blaze.addColorStop(0, '#ffcf64'); blaze.addColorStop(0.6, '#ff3517bb'); blaze.addColorStop(1, '#ff003300');
+          g.fillStyle = blaze; g.fillRect(foot - 145, 0, 290, 260);
+          for (let i = 0; i < 36; i++) {
+            const q = (ms / 600 + i * 0.618) % 1;
+            g.fillStyle = i % 3 ? '#ff6128' : '#ffcb63';
+            g.fillRect(foot + Math.sin(91 * i + q) * (164 - 66 * q), 248 - q * 206, 3, 7);
           }
           g.restore();
         }
         g.drawImage(princeCleave, frame % 3 * 336, Math.floor(frame / 3) * 210, 336, 210, foot - 153, 47, 336, 210);
+        if (frame >= 4 && frame <= 6) {
+          // Blade endpoints in the overhead, extended and grounded poses.
+          const [x, y, dx, dy] = frame === 4 ? [-23, 73, 84, -20] : frame === 5 ? [89, 165, 88, -18] : [59, 221, 80, 30];
+          const burn = ramp(-630, 360) - ramp(0, 100);
+          g.save(); g.translate(foot + x, y); g.rotate(Math.atan2(dy, dx));
+          g.shadowColor = '#ff3800'; g.shadowBlur = 16; g.globalAlpha = burn;
+          for (let i = 0; i < 21 * burn; i++) {
+            const h = 10 + Math.round(7 * Math.sin(i * 13 + ms / 51) + 5 * Math.cos(i + ms / 28));
+            g.fillStyle = '#ff5714'; g.fillRect(i * 4, -h, 5, h + 4);
+            g.fillStyle = '#ffca39'; g.fillRect(i * 4, -h * 0.65, 4, h * 0.65 + 3);
+          }
+          g.fillStyle = '#fffbd2'; g.beginPath(); g.moveTo(0, -4);
+          g.lineTo(86 * burn, 0); g.lineTo(0, 4); g.fill();
+          g.restore();
+        }
+        if (t >= -70 && t < 230) {
+          // Anchor the trail to the raised sword, not the moving feet during the lunge.
+          g.save(); g.translate(foot - 48 * ramp(-70, 70), 0);
+          g.globalAlpha = 1 - ramp(0, 190); g.shadowColor = tint; g.shadowBlur = 12;
+          for (const [width, color] of [[24, '#ec1937'], [13, '#ff8016'], [5, '#fffac1']]) {
+            g.fillStyle = color; g.beginPath();
+            g.moveTo(61, 53); g.quadraticCurveTo(156 + width, 56, 195 + width / 2, 147);
+            if (t >= 0) {
+              g.quadraticCurveTo(218 + width, 201, 187, 251);
+              g.quadraticCurveTo(218 - width, 201, 195 - width / 2, 147);
+            } else g.lineTo(195 - width / 2, 147);
+            g.quadraticCurveTo(156 - width, 56, 61, 53); g.fill();
+          }
+          g.restore();
+        }
       } else if (jab) {
         // Three light strides, a level point, a short lunge, then a quick hop home.
         const run = ramp(-640, 480), hop = ramp(150, 220);
@@ -2083,16 +2300,17 @@
         else if (ms >= release) frame = 5;
         else if (t >= -160) frame = 4;
         else if (ms >= 500) frame = spearSteps[Math.floor(run * spearSteps.length)];
-        const foot = Math.round(138 + (148 * run + 32 * (ramp(-60, 60) - ramp(50, 95))) * (1 - hop));
+        const foot = Math.round(home + ((148 + extra) * run + 32 * (ramp(-60, 60) - ramp(50, 95))) * (1 - hop));
         const lift = Math.round(4 * Math.sin(run * 3 * Math.PI) ** 2 + 34 * Math.sin(Math.PI * hop));
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 42 - lift / 3, 6, 0, 0, 7); g.fill();
         g.drawImage(spearJab, frame % 3 * 288, Math.floor(frame / 3) * 168, 288, 168, foot - 112, 85 - lift, 288, 168);
       } else if (chop) {
         // Slow into each planted boot, then push off for the next step.
-        const advance = ramp(-400 - march, march), phase = advance * 3 % 1;
-        const travel = advance - Math.sin(phase * 2 * Math.PI) / (6 * Math.PI);
+        const advance = ramp(-400 - march, march), phase = advance * 4 % 1;
+        const travel = advance - Math.sin(phase * 2 * Math.PI) / (8 * Math.PI);
         let frame = 0;
-        if (t >= 510) frame = 0;
+        if (stepping) frame = ironSteps[Math.floor(back * ironSteps.length)];
+        else if (t >= 510) frame = 0;
         else if (t >= 320) frame = 8;
         else if (t >= 140) frame = 7;
         else if (t >= 0) frame = 6;
@@ -2101,7 +2319,7 @@
         else if (t >= -400) frame = 3;
         else if (t >= -400 - march) frame = ironSteps[Math.floor(phase * ironSteps.length)];
         else if (ms >= 500) frame = 1;
-        const foot = Math.round(138 + 227 * travel + 15 * (ramp(-downswing, downswing) - ramp(300, 220)));
+        const foot = plant(home + (227 + extra) * travel + 15 * (ramp(-downswing, downswing) - ramp(300, 220)));
         g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(foot, 253, 62, 8, 0, 0, 7); g.fill();
         if (frame === 5 || (frame === 6 && t < 65)) {
           // The blade sweeps past the helmet; let the trail disappear during hit stop.
@@ -2117,12 +2335,13 @@
         g.drawImage(ironChop, frame % 3 * 240, Math.floor(frame / 3) * 176, 240, 176, foot - 120, 77, 240, 176);
       } else if (archer) {
         const frame = Math.max(0, drawEnds.findIndex(end => ms - release < end));
-        g.drawImage(archerDraw, frame % 4 * 128, Math.floor(frame / 4) * 104, 128, 104, 42, 102, 192, 156);
+        g.fillStyle = '#170b24aa'; g.beginPath(); g.ellipse(138, 253, 36, 6, 0, 0, 7); g.fill();
+        g.drawImage(archerDraw, frame % 4 * 128, Math.floor(frame / 4) * 104, 128, 104, 48, 101, 192, 156);
         if (ms >= release && t < 0) {
           // The final cell holds the same arrow as the drawn pose, starting at its nock.
-          const travel = Math.round(267 * ramp(-flight, flight));
-          g.fillStyle = '#ffeac18c'; g.fillRect(129, 157, travel, 2);
-          g.drawImage(archerDraw, 384, 208, 54, 8, 129 + travel, 152, 81, 12);
+          const travel = Math.round((261 + extra) * ramp(-flight, flight));
+          g.fillStyle = '#ffeac18c'; g.fillRect(135, 156, travel, 2);
+          g.drawImage(archerDraw, 384, 208, 54, 8, 135 + travel, 151, 81, 12);
         }
       } else if (nock) {
         // The Warden draws quickly; the Moonwarden holds while moonlight gathers on the arrowhead.
@@ -2176,10 +2395,10 @@
             g.save(); g.translate(cx + dx, hem + dy);
             g.shadowColor = shot; g.shadowBlur = 14; g.fillStyle = shot;
             for (let i = 1; i <= 11; i++) {
-              const distance = q * (474 - cx - dx) - 7 * i;
+              const distance = q * (474 + extra - cx - dx) - 7 * i;
               if (distance > 0) g.fillRect(distance, q * (186 - hem - dy) + 7 * Math.sin(i + q * 16), 12 - i, 12 - i);
             }
-            g.translate(q * (474 - cx - dx), q * (186 - hem - dy));
+            g.translate(q * (474 + extra - cx - dx), q * (186 - hem - dy));
             g.beginPath(); g.arc(0, 0, size, 0, Math.PI * 2); g.fill();
             g.fillStyle = '#fcffdd'; g.fillRect(-size / 2, -size / 2, size, size);
             g.restore();
@@ -2187,13 +2406,15 @@
           break;
         }
       }
+    }
+    function effects(t, ramp) {
       if (t >= -300 && t < 340) {
         g.save(); g.fillStyle = tint;
         if (slam || bones) {
           // Roots surge along the ground; bone and stone erupt outwards on impact.
           for (let i = 0; i < (slam ? 12 : 8); i++) {
             const rise = Math.sin(Math.PI * ramp(slam ? i * 40 - wave : -60 + i * 15, slam ? 175 : 260));
-            const at = slam ? 320 + i * 20 : 395 + i * 22;
+            const at = slam ? 320 - gap + i * (20 + gap / 7) : 395 + i * 22;
             g.fillStyle = slam ? '#553321' : '#653d77';
             const high = rise * (i % 2 ? 87 : 52);
             g.beginPath(); g.moveTo(at, 255); g.lineTo(at + 24, 255 - high); g.lineTo(at + 20, 255); g.fill();
@@ -2215,7 +2436,8 @@
       if (shot && !archer && !lich && t >= -flight && t < 0) {
         const q = ramp(-flight, flight);
         // Arrows and cannonballs leave the drawn arrow or the braced muzzle and fly level.
-        const [origin, start] = nock ? [nock[0] - 10, nock[1]] : cannon ? [240, 194] : [194, 187], end = nock || cannon ? start : 186;
+        const [muzzle, start] = nock ? [nock[0] - 10, nock[1]] : cannon ? [240, 194] : [194, 187], end = nock || cannon ? start : 186;
+        const origin = muzzle - gap;
         g.save(); g.translate(origin + (476 - origin) * q, start + (end - start) * q);
         g.fillStyle = shot;
         if (cannon) {
@@ -2242,7 +2464,7 @@
       }
       if ((jab || archer || templar || nock) && t >= 0 && t < 150) {
         const q = ramp(0, 150);
-        g.save(); g.translate(474, archer ? 158 : templar ? 199 : nock ? nock[1] : 174); g.globalAlpha = 1 - q;
+        g.save(); g.translate(474, archer ? 158 : templar ? 188 : nock ? nock[1] : 174); g.globalAlpha = 1 - q;
         g.fillStyle = '#fff6c5'; g.fillRect(-28, -2, 60 + 26 * q, 4);
         for (const angle of [-0.8, 0.8]) {
           g.save(); g.rotate(angle); g.fillRect(20 * q, -2, 25, 4); g.restore();
@@ -2257,24 +2479,25 @@
         }
         g.restore();
       }
-      g.restore();
+    }
+    function hud(t, ramp, left) {
       if (t >= 0 && dmg) {
         g.textAlign = 'center'; g.font = 'bold 48px Georgia'; g.lineWidth = 7;
         const y = 137 - 28 * Math.sqrt(ramp(0, 390)), hitX = demon ? 231 : 409;
         g.strokeStyle = '#3e1125'; g.strokeText(`−${dmg}`, hitX, y);
         g.fillStyle = '#fff7cc'; g.fillText(`−${dmg}`, hitX, y);
       }
-      g.fillStyle = '#100c1ae0'; g.fillRect(0, 0, 640, 62); g.fillRect(0, 272, 640, 48);
+      g.fillStyle = '#100c1ae0'; g.fillRect(0, 0, 640, 62); g.fillRect(0, 272 + headroom, 640, 48);
       stats(demon ? 368 : 20, demon ? R.DEMONS[kind].name : R.unitName(u), Math.round(u.hp + healthChange * ramp(0, 260)), demon ? R.DEMONS[kind].hp : R.maxHp(u), demon ? '#ff8581' : '#91dcff');
       stats(demon ? 20 : 368, target.name, Math.round(d.hp - (d.hp - left) * ramp(0, 260)), target.hp, demon ? '#91dcff' : '#ff8581');
       g.fillStyle = '#f8d48a'; g.textAlign = 'center'; g.font = 'bold 24px Georgia'; g.fillText(progress || '◆', 320, 39, 82);
       const label = reaction || (demon ? demon.name : bonus ? `Follow-up  +${bonus}` : shot ? 'Ranged attack' : 'Melee attack');
       const result = !left ? `${target.name} ${R.BUILDINGS[d.type] || !d.type ? 'destroyed' : 'slain'}` : fire ? `${target.name} ignited` : label;
-      g.textAlign = 'left'; g.fillText(t > 260 ? result : label, 20, 304, 440);
+      g.textAlign = 'left'; g.fillText(t > 260 ? result : label, 20, 304 + headroom, 440);
       g.textAlign = 'right'; g.font = '20px system-ui'; g.fillStyle = '#e3d9ca';
-      g.fillText(panel === $('studio') ? 'Attack preview' : progress ? 'Tap to skip all' : 'Tap to skip', 620, 303);
+      g.fillText(panel === $('studio') ? 'Attack preview' : progress ? 'Tap to skip all' : 'Tap to skip', 620, 303 + headroom);
     }
-    return { draw, duration, impact, release };
+    return { draw, actor, duration: duration + stop, impact, release, recovery: recovery + stop, counterLead: prince ? 900 : 570 };
   }
 
   // Preview the same frames as a real fight, without a turn, a map or a damage callback.
@@ -2649,8 +2872,7 @@
       cue(0, 440, () => {}, () => { R.tile(play.view, x, y).c = 0; });
     },
     duel(hits) {
-      let at = 0;
-      hits.forEach((hit, i) => { at = duel(hit, at, hits.length > 1 ? `${i + 1}/${hits.length}` : ''); });
+      battles(hits);
     },
     walk({ id, path }) {
       const u = find(id);
@@ -2662,16 +2884,7 @@
       });
     },
     strikes(hits) {
-      const gap = Math.min(110, 700 / hits.length);
-      let at = 0;
-      for (const hit of hits) {
-        if (hit.counter) at = duel(hit, at + 300);
-        else {
-          if (hit.second) at += 240;
-          attack(at, hit);
-          at += gap;
-        }
-      }
+      battles(hits, 0, true);
     },
     depleted(ids) {
       const first = find(ids[0]);
@@ -2689,12 +2902,7 @@
         pose(a.by, { dx, dy });
         cue(0, 240, k => pose(a.by, { dx: dx * (1 - k), dy: dy * (1 - k) - 0.1 * Math.sin(Math.PI * k) }));
       }
-      const hits = acts.filter(a => a.to !== undefined);
-      let at = walked;
-      hits.forEach((hit, i) => {
-        at = duel(hit, at, hits.length > 1 ? `${i + 1}/${hits.length}` : '');
-        if (hit.destroyed) at += 110 + COLLAPSE; // let the map show the wreck before the next popup
-      });
+      battles(acts.filter(a => a.to !== undefined), walked);
     },
     eruption(b) {
       const dump = play.view.dumps.find(d => d.x === b.x && d.y === b.y), cx = b.x + 0.5, cy = b.y + 0.5;
