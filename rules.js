@@ -1284,8 +1284,11 @@
         }
         if (!best) break;
         if (!roots.length) watch('roots', roots);
-        roots.push({ id: t.id, x: best[0], y: best[1], stage: t.stage });
-        tile(s, best[0], best[1]).c--;
+        const [x, y] = best, i = idx(x, y);
+        const remaining = --s.tiles[i].c;
+        // Elder roots sense corruption beyond sight, but don't scout new land.
+        if (s.seen[i]) s.mem[i] = remaining;
+        roots.push({ id: t.id, x, y, stage: t.stage, remaining });
       }
     }
     // Elder trees drop a sapling next to them every few turns, on the side with the most corruption,

@@ -960,17 +960,21 @@
       if (k === 'c' && G.faction === 'dwarves') $(id).parentElement.title += '. Dump demons leave no shards.';
       if (!$(id).parentElement.hidden) $('income').insertAdjacentHTML('beforeend', `<p><b>${k === 'c' ? 'Crystals' : cap(k)} · ${G.res[k]}</b><br>${$(id).parentElement.title}</p>`);
     }
-    const n = R.turnsToSurge(G), g = G.siege, remaining = R.scarRemaining(G);
-    $('sScar').textContent = remaining;
+    const n = R.turnsToSurge(G);
     $('sSurge').textContent = n === 1 ? 'next turn' : `${n} turns`;
     $('sSurgeWrap').classList.toggle('warn', n <= 1);
-    $('sSurgeWrap').hidden = g.state === 'broken';
+    $('sSurgeWrap').hidden = G.siege.state === 'broken';
+    renderScar(G);
+  }
+  function renderScar(s) {
+    const g = s.siege, remaining = R.scarRemaining(s);
+    $('sScar').textContent = remaining;
     const imminent = g.state === 'broken' && g.next === 1 && remaining > 0;
     const eruption = !remaining ? 'clean' : imminent ? 'erupts this turn' : `erupts in ${g.next}`;
     $('sSiege').textContent = g.state === 'dormant' ? 'guarded'
       : g.state === 'broken' ? eruption
       : g.wave < R.WAVES.length ? `wave ${g.wave + 1}/${R.WAVES.length} ${g.next === 1 ? 'next turn' : `in ${g.next} turns`}`
-      : `${R.siegeLeft(G)} defender${R.siegeLeft(G) === 1 ? '' : 's'} left`;
+      : `${R.siegeLeft(s)} defender${R.siegeLeft(s) === 1 ? '' : 's'} left`;
     $('sSiege').style.color = g.state === 'active' || imminent ? 'var(--bad)' : g.state === 'broken' ? 'var(--good)' : '';
   }
 
@@ -2849,11 +2853,11 @@
       burst(760, c, c, '#fff7a1', 16);
     },
     roots(drinks) {
-      for (const { id, x, y, stage } of drinks) {
+      for (const { id, x, y, stage, remaining } of drinks) {
         const tree = find(id), dx = x - tree.x, dy = y - tree.y;
         tree.stage = stage;
         burst(730, tree.x, tree.y, '#b0ff81');
-        if (!sees(x, y)) continue; // elder roots can reach beyond the tree's sight
+        if (!sees(x, y) && !play.view.seen[R.idx(x, y)]) continue;
         const point = q => [tree.x + 0.5 + dx * q - dy * 0.08 * Math.sin(9 * q), tree.y + 0.65 + dy * q + dx * 0.08 * Math.sin(9 * q)];
         cue(0, 850, k => play.fx.push(() => {
           ctx.save(); ctx.globalAlpha = Math.min(1, (1 - k) * 4);
@@ -2868,8 +2872,10 @@
           ctx.restore();
         }));
         cue(0, 350, () => {}, at => {
-          const tile = R.tile(play.view, x, y);
-          if (--tile.c === 0) cue(at, 580, k => play.fx.push(() => {
+          R.tile(play.view, x, y).c = remaining;
+          play.view.mem[R.idx(x, y)] = remaining;
+          if (R.isScar(x, y)) renderScar(play.view);
+          if (remaining === 0) cue(at, 580, k => play.fx.push(() => {
             const size = Math.sin(k * Math.PI);
             for (let i = 0; i < 3; i++) {
               const px = x + 0.25 + i * 0.25, py = y + (i % 2 ? 0.68 : 0.31);
