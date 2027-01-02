@@ -17,17 +17,51 @@
   /* start and end screens */
   .screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
   .screen[hidden] { display: none; }
-  .intro { max-width: 1120px; }
-  .intro h1 { font-size: 44px; color: var(--gold); letter-spacing: 0.02em; }
-  .intro .lore { color: var(--muted); max-width: 640px; margin: 8px 0 24px; font-size: 16px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 10px; border-top: 4px solid var(--fc); }
-  .card h2 { font-size: 26px; }
-  .card p { margin: 0; color: var(--muted); }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2b2734; color: var(--text); }
-  .card button { margin-top: auto; padding: 10px; border-radius: 8px; border: 0; background: var(--fc); color: #111; font-weight: 600; }
-  .card button:hover, .card button:focus-visible { filter: brightness(1.12); }
+  #start { min-height:100svh; padding:20px 12px; background:radial-gradient(ellipse at top,#20364f,#090f1b 80%); --gold:#f4d296; --muted:#c8d1db; }
+  .intro { width:min(700px,100%); text-align:center; }
+  .intro h1 { font-size:clamp(32px,7vw,56px); color:#ffe1a4; line-height:1.12; }
+  .lore { margin:10px auto 22px; color:var(--muted); text-wrap:balance; }
+  #factions { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:12px; }
+  #factions button, #spotlight, #start dialog { background:#131f31; border:1px solid #465268; border-radius:6px; color:var(--text); }
+  #factions button { padding:10px 0; color:var(--fc); min-height:44px; }
+  #factions button:hover, #factions [aria-pressed=true] { border-color:var(--fc); }
+  #factions [aria-pressed=true] { box-shadow:inset 0 -3px var(--fc); background:#22344a; }
+  #spotlight { overflow:hidden; }
+  #stage { display:grid; overflow:hidden; }
+  .lineup { grid-area:1/1; display:flex; align-items:end; justify-content:center; gap:3%; height:clamp(150px,26svh,220px); padding-bottom:18px; background:linear-gradient(transparent 65%,#131f31),var(--scene) center/cover; image-rendering:pixelated; }
+  .lineup canvas { flex:none; scale:1.5; filter:drop-shadow(0 3px 2px #05081299); }
+  @media (prefers-reduced-motion:no-preference) {
+    #factions button { transition:background-color .18s, border-color .18s, box-shadow .18s; }
+    .lineup + .lineup { animation:dissolve .32s ease-in-out forwards; }
+    #quotes [aria-hidden=false] { animation:revealQuote .32s ease-out; }
+  }
+  @keyframes dissolve { to { opacity:0; } }
+  @keyframes revealQuote { from { opacity:0; transform:translateY(5px); } }
+  #spotlight h2 { font-size:29px; color:var(--fc); }
+  #quotes { display:grid; align-items:center; }
+  #quotes blockquote { grid-area:1/1; font:18px/1.45 Georgia,serif; max-width:54ch; margin:6px auto 10px; padding:0 16px; text-wrap:balance; }
+  #quotes [aria-hidden=true] { visibility:hidden; }
+  #speaker { font-size:12px; text-transform:uppercase; letter-spacing:.13em; color:var(--fc); }
+  #playFaction { display:block; margin:20px auto; border:none; border-radius:5px; padding:12px 32px; background:var(--gold); color:#121b2a; font-weight:700; }
+  #playFaction:hover { filter:brightness(1.1); }
+  .startTools { display:flex; justify-content:center; gap:clamp(9px,3vw,24px); margin-top:10px; flex-wrap:wrap; }
+  .startTools button, #start form button { padding:10px 0; background:none; border:0; color:var(--gold); min-height:44px; }
+  .startTools button:hover, #start form button:hover { text-decoration:underline; }
+  #start dialog { width:min(620px,94vw); max-height:85svh; padding:0 20px 14px; text-align:left; }
+  #start dialog::backdrop { background:#060d1bcc; }
+  #start form { position:sticky; top:0; background:#131f31; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #465268; margin-bottom:14px; }
+  #start summary { cursor:pointer; color:var(--gold); padding:8px 0; }
+  @media(max-width:520px) {
+    #start { padding:14px 10px; }
+    #factions, .startTools { font-size:13px; gap:4px; }
+    .startTools { justify-content:space-evenly; }
+    .lore { font-size:14px; margin:8px auto 16px; }
+    .lineup { height:clamp(118px,21svh,175px); }
+    .lineup canvas { zoom:.74; }
+    #quotes blockquote { font-size:16px; }
+    #playFaction { margin:14px auto; }
+  }
+  @media(max-width:360px) { .lineup canvas { zoom:.62; } }
   .mapbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 0 0 16px; color: var(--muted); }
   .mapbar b { color: var(--text); }
   .mapbar button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: #2a2632; }
@@ -173,7 +207,6 @@
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding: 6px 2px 0; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
   .art { display: inline-block; background-image: var(--art); vertical-align: middle; margin-right: 4px; }
-  .lineup { display: flex; align-items: flex-end; gap: 6px; }
   .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
   .box h3 { font-size: 17px; margin-bottom: 4px; }
   .box p { margin: 4px 0; color: var(--muted); font-size: 14px; }
@@ -261,18 +294,38 @@
 <section id="start" class="screen">
   <div class="intro">
     <h1>The Reclaiming</h1>
-    <p class="lore">The Demon Lord is dead, but the land he held is still corrupted. You can only build on clean land, unless you are undead, and corrupted ground spawns demons. Cleaning land earns crystals, while quarries, lumber camps and farms on clean mountains, forests and plains bring in stone, wood and food. Cleanse the Scar where he fell to win. Build near it and its defenders rise in three waves, the last led by the Demon Prince, and the Scar can't be cleansed until they all fall. If your capital falls, you lose.</p>
+    <p class="lore">The Demon Lord is dead. Lead the last march home and cleanse the Scar.</p>
+    <div id="factions" role="group" aria-label="Choose a faction"></div>
+    <div id="spotlight" aria-live="polite">
+      <div id="stage" aria-hidden="true"></div>
+      <h2 id="people"></h2>
+      <div id="quotes"></div>
+      <div id="speaker"></div>
+      <button id="playFaction"></button>
+    </div>
+    <div class="startTools">
+      <button id="settings">Map settings</button>
+      <button id="readGuide">Field guide</button>
+      <button id="previewAttacks">Preview attacks</button>
+    </div>
+  </div>
+  <dialog id="mapSettings" aria-label="Map settings">
+    <form method="dialog"><h2>Map settings</h2><button>Done</button></form>
     <div class="mapbar">
       <span>Map <b id="mapNum">1</b> <span id="mapNote"></span></span>
       <button id="newMap">New map</button>
       <label>Map number <input id="mapInput" type="number" min="0" inputmode="numeric"></label>
       <label><input type="checkbox" id="fogToggle" checked> Fog of war</label>
-      <button id="previewAttacks">Preview attacks</button>
     </div>
-    <div class="cards" id="cards"></div>
+  </dialog>
+  <dialog id="fieldGuide" aria-label="Field guide">
+    <form method="dialog"><h2>Field guide</h2><button>Close</button></form>
+    <p>Cleanse the Scar where the Demon Lord fell. Build near it and its defenders rise in three waves, the last led by the Demon Prince. Defeat them all to expose the Scar. If your capital falls, you lose.</p>
+    <p>Only the undead can build on corrupted land. Clean mountains, forests and plains supply stone, wood and food through quarries, lumber camps and farms.</p>
+    <div id="factionGuide"></div>
     <p class="howto"><b>Combat:</b> Defensive troops counter at full strength, other melee at 75% and ranged troops at 50%. Inspect a troop for exact damage. Most units counter once per round, but Fiends answer every melee attack. Check the forecast for the Prince’s reflection.</p>
     <p class="howto"><b>How to play:</b> tap a tile to see it and build on it. The big round button takes you through everything you can still do this turn, then ends it. Press it again to pass something over. When you place a building, the map shows what each spot would give you before you pay. The danger lens above the map shows where demons can hit and where new ones can rise, with the most damage each tile could take. The alerts above the round button show what needs you: tap one to go there, and again for the next place if there are several. Green numbers at the top are what comes in when you end the turn, and turn orange when a building that brings it in is about to run out. Use your faction's power to clean corruption. Tap a troop, then a blue tile to move it or a red demon to attack. A troop can move and then attack, but an attack ends its turn. Gang up: each attack you order on a demon makes the next one that turn deal 1 more damage, up to 2 more, so send your strongest hitter last. Troops left to strike on their own get no bonus. With fog of war on, you only see near your buildings, troops and trees, so send troops ahead to scout. Towers, and troops you gave no attack order, strike on their own when you end the turn. Tap anywhere to skip the fighting. Keys: arrows move the cursor, Enter selects, N is the round button, D is the danger lens, E ends the turn at once, Esc cancels.</p>
-  </div>
+  </dialog>
 </section>
 
 <dialog id="studio" aria-label="Attack preview">

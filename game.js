@@ -10,7 +10,24 @@
     elves: { color: '#4fbf86', light: '#93e2b6', terrain: 'Lakes and rivers', speed: 'Slowest', danger: 'Small, steady attacks' },
     undead: { color: '#9a86c8', light: '#d9d3e6', terrain: 'Corrupted land', speed: 'Fast', danger: 'Demons between your walls' },
   };
-  const LINEUP = { dwarves: ['hold', 'ironguard', 'thunderer', 'golem'], humans: ['keep', 'spearman', 'archer', 'paladin'], elves: ['grove', 'warden', 'treant', 'tree3'], undead: ['athenaeum', 'skeleton', 'lich', 'colossus'] };
+  const SPOTLIGHT = {
+    dwarves: {
+      scene: 'ridge', lineup: ['hold', 'ironguard', 'thunderer', 'golem'], speaker: 'Lodge Foreman',
+      quote: 'Our dead still lie beneath those blackened valley roads. We shall bury the blight in mountains of slag. Lock your shields against what crawls out.',
+    },
+    humans: {
+      scene: 'plains', lineup: ['keep', 'spearman', 'archer', 'paladin'], speaker: 'Sworn Paladin',
+      quote: 'Our priests kneel in the ashes of what were once golden fields. Hold the line. The demons hear our prayers, and holy ground does not last forever.',
+    },
+    elves: {
+      scene: 'forest', lineup: ['grove', 'warden', 'treant', 'tree3'], speaker: 'Circle Elder',
+      quote: 'Where clear water threads through the charred remains of our forests, we shall plant anew. Every tree we wake marches to war, never to take root again.',
+    },
+    undead: {
+      scene: 'scar', lineup: ['athenaeum', 'skeleton', 'lich', 'colossus'], speaker: 'Athenaeum Archivist',
+      quote: 'The corruption claimed every scholar in our halls. A considerable inconvenience. Now our Skeletons bear its weight. Shatter their bones, and the land suffers anew.',
+    },
+  };
   // How big each sprite is drawn, in tiles. Everything else fills one tile.
   const SIZE = { hold: 1.15, keep: 1.15, grove: 1.15, athenaeum: 1.15, golem: 1.2, paladin: 1.15, colossus: 1.25, treant: 1.2, imp: 0.75, horror: 1.1, prince: 1.6, tree1: 0.6, tree2: 0.9, tree3: 1.1 };
   const POWER = {
@@ -29,11 +46,11 @@
   const T = 72;                 // drawing units per tile, independent of camera zoom
   const camera = { x: 0, y: 0, size: 0 };
   const mini = $('mini').getContext('2d');
-  let dpr = 1;
+  let dpr = Math.min(2, window.devicePixelRatio || 1);
   let play = null;              // the turn being played back, if any
   let flash = false;            // draw sprites white
   const sheet = new Image();
-  sheet.onload = () => { if (G) draw(); };
+  sheet.onload = () => { if (G) draw(); else drawLineup(); };
   sheet.src = window.ART.src;
   document.documentElement.style.setProperty('--art', `url("${window.ART.src}")`);
   function icon(name, px) { // a sprite inside the page's text
@@ -58,22 +75,73 @@
     renderMapbar();
   };
   $('fogToggle').onchange = () => { ui.fog = $('fogToggle').checked; };
+  $('settings').onclick = () => $('mapSettings').showModal();
+  $('readGuide').onclick = () => $('fieldGuide').showModal();
+  function spotlight(key) {
+    const stage = $('stage'), previous = stage.firstElementChild;
+    if (previous?.dataset.faction === key) return;
+    const { scene, lineup, speaker } = SPOTLIGHT[key];
+    for (const button of $('factions').children) button.setAttribute('aria-pressed', button.value === key);
+    for (const quote of $('quotes').children) quote.setAttribute('aria-hidden', quote.dataset.faction !== key);
+    $('spotlight').style.setProperty('--fc', FACTION_STYLE[key].light);
+    const next = document.createElement('div');
+    next.className = 'lineup';
+    next.dataset.faction = key;
+    next.style.setProperty('--scene', `url("${window.ART[scene]}")`);
+    next.append(...lineup.map((name, i) => {
+      const figure = document.createElement('canvas');
+      const [, , w, h] = window.ART.at[name], scale = [108, 76, 86, 122][i] / Math.max(w, h);
+      figure.dataset.name = name;
+      // The outer third is transparent room for raised weapons and the Lich's hover.
+      figure.width = w * 3;
+      figure.height = h * 3;
+      figure.style.width = `${w * scale}px`;
+      figure.style.height = `${h * scale}px`;
+      return figure;
+    }));
+    // Keep just the last visible army above the new one, even on rapid switches.
+    stage.replaceChildren(next);
+    if (previous && !calm.matches) {
+      stage.append(previous);
+      previous.onanimationend = previous.onanimationcancel = () => previous.remove();
+    }
+    drawLineup();
+    $('people').textContent = R.FACTIONS[key].name;
+    $('speaker').textContent = speaker;
+    $('playFaction').textContent = `Play as ${R.FACTIONS[key].name}`;
+    $('playFaction').onclick = () => startGame(key);
+  }
+  function drawLineup() {
+    if (!sheet.naturalWidth) return;
+    let seed = 0;
+    for (const figure of $('stage').firstElementChild.children) {
+      const name = figure.dataset.name, g = figure.getContext('2d');
+      // Project a standing tile into the portrait, with the feet anchored and room to sway.
+      const { left, top, dw, dh } = place(name, 1, 1, 0.98);
+      const sx = figure.width * 2 / (3 * dw), sy = figure.height * 2 / (3 * dh);
+      g.resetTransform();
+      g.clearRect(0, 0, figure.width, figure.height);
+      g.setTransform(sx * dpr, 0, 0, sy * dpr, figure.width / 6 - left * sx, figure.height / 6 - top * sy);
+      if (IDLE[name]) stand(name, 1, 1, 0.98, seed, g);
+      else alive(name, seed, 1, 1, g);
+      seed++;
+    }
+  }
   function renderStart() {
     renderMapbar();
-    $('cards').innerHTML = '';
-    for (const key of ['dwarves', 'humans', 'elves', 'undead']) {
+    for (const key of Object.keys(SPOTLIGHT)) {
       const f = R.FACTIONS[key], st = FACTION_STYLE[key];
-      const card = document.createElement('div');
-      card.className = 'card';
-      card.style.setProperty('--fc', st.color);
-      card.innerHTML = `<h2>${f.name}</h2>
-        <div class="lineup">${LINEUP[key].map(n => icon(n, 52)).join('')}</div>
-        <div class="chips"><span class="chip">Home: ${st.terrain}</span><span class="chip">Speed: ${st.speed}</span><span class="chip">${st.danger}</span></div>
-        <p>${f.blurb}</p>
-        <button>Play as ${f.name}</button>`;
-      card.querySelector('button').onclick = () => startGame(key);
-      $('cards').appendChild(card);
+      const pick = document.createElement('button');
+      pick.value = key;
+      pick.textContent = f.name;
+      pick.style.setProperty('--fc', st.light);
+      pick.onclick = () => spotlight(key);
+      $('factions').appendChild(pick);
+      $('quotes').insertAdjacentHTML('beforeend', `<blockquote data-faction="${key}">“${SPOTLIGHT[key].quote}”</blockquote>`);
+      $('factionGuide').insertAdjacentHTML('beforeend', `<details><summary>${f.name} · ${st.terrain}</summary>
+        <b>Speed: ${st.speed} · ${st.danger}</b><p>${f.blurb}</p></details>`);
     }
+    spotlight('humans');
   }
   function startGame(faction) {
     G = R.newGame(faction, undefined, ui.map);
@@ -1101,10 +1169,10 @@
     const dw = Math.max(1, Math.round(w * k)), dh = Math.max(1, Math.round(h * k));
     return { dw, dh, left: Math.round((x + 0.5) * T * dpr - dw / 2), top: Math.max(0, Math.round((y + foot) * T * dpr - dh)) };
   }
-  function stand(name, x, y, foot = 0.98, idleId) { // a sprite standing on its tile; tall ones reach above it
+  function stand(name, x, y, foot = 0.98, idleId, g = ctx) { // a sprite standing on its tile; tall ones reach above it
     const { left, top, dw, dh } = place(name, x, y, foot);
     if (idleId == null || calm.matches || flash) {
-      ctx.drawImage(sprite(name, dw, dh, flash), left / dpr, top / dpr, dw / dpr, dh / dpr);
+      g.drawImage(sprite(name, dw, dh, flash), left / dpr, top / dpr, dw / dpr, dh / dpr);
       return;
     }
     const frames = IDLE[name];
@@ -1112,7 +1180,7 @@
     const img = idleFrame(name, frame, frames);
     const lift = name === 'lich' ? 0.06 : name === 'imp' ? 0.08 : name === 'prince' ? 0.035 : 0;
     const hover = dh * lift * (1 - Math.cos(2 * Math.PI * frame / frames));
-    ctx.drawImage(img, (left - dw / 8) / dpr, (Math.max(0, top - hover) - dh / 8) / dpr, dw * 1.25 / dpr, dh * 1.25 / dpr);
+    g.drawImage(img, (left - dw / 8) / dpr, (Math.max(0, top - hover) - dh / 8) / dpr, dw * 1.25 / dpr, dh * 1.25 / dpr);
   }
 
   // ---------- idle life ----------
@@ -1298,16 +1366,18 @@
     }
     scaled.set(key, c); return c;
   }
-  function alive(name, seed, x, y) { // a building, tree, dump or ritual, going about its business
-    if (flash || calm.matches) return stand(name, x, y);
+  function alive(name, seed, x, y, g = ctx) { // a building, tree, dump or ritual, going about its business
+    if (flash || calm.matches) return stand(name, x, y, 0.98, null, g);
     const life = LIFE[name], t = (beat() + seed * 7) * (life.pace || 1), { left, top, dw, dh } = place(name, x, y, 0.98), m = pad();
     const frame = life.moves ? t % FRAMES : 0;
-    const put = n => ctx.drawImage(moved(name, dw, dh, frame, n), (left - m) / dpr, (top - m) / dpr, (dw + 2 * m) / dpr, (dh + 2 * m) / dpr);
+    const put = n => g.drawImage(moved(name, dw, dh, frame, n), (left - m) / dpr, (top - m) / dpr, (dw + 2 * m) / dpr, (dh + 2 * m) / dpr);
     put();
     (life.lights || []).forEach((_, n) => { // two slow waves out of step look like a flame, not a lamp switch
-      ctx.globalAlpha = 0.42 + 0.26 * Math.sin(t * 0.55 + n * 2) + 0.16 * Math.sin(t * 1.7 + n);
+      g.globalAlpha = 0.42 + 0.26 * Math.sin(t * 0.55 + n * 2) + 0.16 * Math.sin(t * 1.7 + n);
       put(n);
     });
+    g.globalAlpha = 1;
+    if (!life.smoke && !life.motes) return;
     const at = (fx, fy) => [(left + fx * dw) / dpr / T, (top + fy * dh) / dpr / T];
     if (life.smoke) for (let i = 0; i < 4; i++) {
       const q = (t / 24 + i / 4) % 1, [sx, sy] = at(...life.smoke);
@@ -3089,13 +3159,18 @@
     findSpots(); renderLens(); renderTop(); renderPower(); renderTile(); renderLog(); renderAlerts(); renderDock(); renderMini(); draw();
   }
 
-  // Idle life needs a redraw every beat, but only while the board can be seen.
+  // Only animate the visible scene.
   setInterval(() => {
-    if (!G || play || calm.matches || document.hidden || $('game').hidden) return;
+    if (play || calm.matches || document.hidden) return;
+    if (!$('start').hidden) {
+      if (!$('studio').open && !$('fieldGuide').open && !$('mapSettings').open) drawLineup();
+      return;
+    }
+    if (!G || $('game').hidden) return;
     const r = canvas.getBoundingClientRect();
     if (r.bottom > 0 && r.top < window.innerHeight) draw();
   }, BEAT);
-  calm.addEventListener('change', () => { if (G) draw(); });
+  calm.addEventListener('change', () => { if (G) draw(); else drawLineup(); });
 
   renderStart();
 })();
